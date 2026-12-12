@@ -22,7 +22,7 @@ small Devices-section patch that connects it lives in
 | `device-agents/shared/agent.py` | Termux phone agent v0.3.0 (Session-2 v0.2 base + ratified `register` + signed-URL `sync-cloud`). **Note:** owner decision 2026-12-13 — canonical phone protocol is PerJarvis B (`/api/devices/enroll`, Session-2 agent on its branch); this agent implements protocol A (see docs banner) |
 | `device-agents/shared/test_agent_mock.py` | Self-contained mock-backend end-to-end test (`python3 test_agent_mock.py`) |
 | `jio-device/ali-launcher/` | Owned Android TV launcher (pure Java, editable `ROWS`); `build-apk.ps1` = Gradle-free APK build, verified on the real JMSC200A |
-| `jio-device/agent/heartbeat.py` | Jio-box Termux heartbeat (flat payload, `X-Device-*` auth) |
+| `jio-device/agent/heartbeat.py` | Jio-box Termux agent for protocol **B** (`enroll` + `/api/devices/heartbeat`, ≥60s loop, 429 backoff) — box enrolled & verified `200 accepted` 2026-12-13 |
 | `dashboard-integration/` | `jarvis-dashboard-devices.patch` for PerJarvis `dashboard/components/jarvis-app.tsx` |
 | `docs/PDX_DEVICE_API.md` | **Ratified contract** + live deployment checklist (§8) |
 
