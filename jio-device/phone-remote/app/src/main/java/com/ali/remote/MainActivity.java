@@ -92,7 +92,7 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private Vibrator vibrator;
 
-    private LinearLayout remotePage, mediaPage, jarvisPage;
+    private View remotePage, mediaPage, jarvisPage;
     private final TextView[] tabBtns = new TextView[3];
     private int currentTab = 0;
 
@@ -474,7 +474,7 @@ public class MainActivity extends Activity {
 
     // --------------------------------------------------------------- remote page
 
-    private LinearLayout buildRemotePage() {
+    private View buildRemotePage() {
         ScrollView scroll = new ScrollView(this);
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
@@ -651,7 +651,7 @@ public class MainActivity extends Activity {
         page.addView(kbRow);
 
         modeBtns[0].setTextColor(C_ACCENT);
-        return page;
+        return scroll;
     }
 
     private LinearLayout buildDpad() {
@@ -804,7 +804,7 @@ public class MainActivity extends Activity {
 
     // --------------------------------------------------------------- media page
 
-    private LinearLayout buildMediaPage() {
+    private View buildMediaPage() {
         ScrollView scroll = new ScrollView(this);
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
@@ -919,7 +919,7 @@ public class MainActivity extends Activity {
         castNote.setPadding(0, dp(10), 0, 0);
         cast.addView(castNote);
         page.addView(cast);
-        return page;
+        return scroll;
     }
 
     private void refreshHealth() {
@@ -1109,7 +1109,7 @@ public class MainActivity extends Activity {
 
     // --------------------------------------------------------------- jarvis page
 
-    private LinearLayout buildJarvisPage() {
+    private View buildJarvisPage() {
         ScrollView scroll = new ScrollView(this);
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
@@ -1177,7 +1177,7 @@ public class MainActivity extends Activity {
         note.setTextColor(C_SUB);
         note.setTextSize(13);
         page.addView(note);
-        return page;
+        return scroll;
     }
 
     private void startSpeech(EditText target, boolean jarvisMode) {
