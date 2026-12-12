@@ -25,11 +25,16 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
       - name: Install SDK platform and build tools
         shell: pwsh
         run: |
-          sdkmanager --install 'platforms;android-34' 'build-tools;34.0.0'
+          $sdkRoot = if ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { $env:ANDROID_HOME }
+          if (-not $sdkRoot) { throw 'Windows runner does not expose an Android SDK root' }
+          $env:ANDROID_SDK_ROOT = $sdkRoot
+          "ANDROID_SDK_ROOT=$sdkRoot" >> $env:GITHUB_ENV
+          $manager = Join-Path $sdkRoot 'cmdline-tools\latest\bin\sdkmanager.bat'
+          if (Test-Path $manager) { & $manager --install 'platforms;android-34' 'build-tools;34.0.0' }
+          else { sdkmanager --install 'platforms;android-34' 'build-tools;34.0.0' }
           if ($LASTEXITCODE -ne 0) { throw 'sdkmanager failed' }
       - name: Build and verify signed APK without Gradle
         shell: pwsh
