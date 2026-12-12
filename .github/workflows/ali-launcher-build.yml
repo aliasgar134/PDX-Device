@@ -40,7 +40,19 @@ jobs:
         shell: pwsh
         working-directory: jio-device/ali-launcher
         run: |
-          ./build-apk.ps1 -JdkRoot $env:JAVA_HOME -SdkRoot $env:ANDROID_SDK_ROOT
+          $buildOutput = @()
+          try {
+            & ./build-apk.ps1 -JdkRoot $env:JAVA_HOME -SdkRoot $env:ANDROID_SDK_ROOT *>&1 |
+              Tee-Object -Variable buildOutput
+          } catch {
+            foreach ($line in ($buildOutput | Select-Object -Last 30)) {
+              $safe = $line.ToString().Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A')
+              Write-Host "::error title=APK build output::$safe"
+            }
+            $safeError = $_.Exception.Message.Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A')
+            Write-Host "::error title=APK build failure::$safeError"
+            throw
+          }
           if (-not (Test-Path ./AliLauncher-debug.apk)) { throw 'APK missing after build' }
       - name: Upload test APK (CI debug key; not the TV install key)
         uses: actions/upload-artifact@v4
