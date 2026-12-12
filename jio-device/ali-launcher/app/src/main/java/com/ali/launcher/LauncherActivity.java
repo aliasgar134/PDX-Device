@@ -58,11 +58,26 @@ public class LauncherActivity extends Activity {
     };
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    // Theme colors stay in Java so the launcher still builds without dependencies.
+    private static final String[] THEME_NAMES = {"Midnight", "Ocean", "Warm"};
+    private static final int[] TILE_COLORS = {0xE91B2A40, 0xEA133A48, 0xE942302A};
+    private static final int[] FOCUS_COLORS = {0xFF263B55, 0xFF205565, 0xFF654638};
+    private static final int[] ACCENTS = {0xFFB8D7FF, 0xFF8CE7DB, 0xFFFFCE98};
+    private static final int[][] SCRIMS = {
+            {0xB9081428, 0xD9091529, 0xF207101F},
+            {0xC0052832, 0xE0062632, 0xF0051A25},
+            {0xC0241710, 0xE02C1D18, 0xF01C1110}
+    };
+    private int theme;
     private TextView clockView;
+    private TextView dateView;
     private final Runnable clockTick = new Runnable() {
         @Override public void run() {
             if (clockView != null) {
-                clockView.setText(new SimpleDateFormat("h:mm", Locale.getDefault()).format(new Date()));
+                Date now = new Date();
+                clockView.setText(new SimpleDateFormat("h:mm", Locale.getDefault()).format(now));
+                if (dateView != null) dateView.setText(
+                        new SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(now));
             }
             handler.postDelayed(this, 20000);
         }
@@ -75,6 +90,7 @@ public class LauncherActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        theme = Math.floorMod(getPreferences(MODE_PRIVATE).getInt("theme", 0), THEME_NAMES.length);
         setContentView(buildRoot());
         handler.post(clockTick);
     }
@@ -102,12 +118,12 @@ public class LauncherActivity extends Activity {
             if (wp != null) wallpaper.setImageDrawable(wp);
         } catch (Exception ignored) {
         }
-        wallpaper.setBackgroundColor(Color.parseColor("#14304A"));
+        wallpaper.setBackgroundColor(TILE_COLORS[theme]);
         root.addView(wallpaper);
         // Darken busy wallpapers so labels and focus remain legible without a bitmap blur.
         View scrim = new View(this);
         scrim.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xB9081428, 0xD9091529, 0xF207101F}));
+                SCRIMS[theme]));
         root.addView(scrim, new FrameLayout.LayoutParams(-1, -1));
 
         ScrollView scroll = new ScrollView(this);
@@ -129,9 +145,18 @@ public class LauncherActivity extends Activity {
         clockView.getPaint().setShadowLayer(6, 0, 2, Color.BLACK);
         LinearLayout.LayoutParams clockLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        clockLp.bottomMargin = dp(24);
+        clockLp.bottomMargin = dp(2);
         clockView.setLayoutParams(clockLp);
         content.addView(clockView);
+
+        dateView = new TextView(this);
+        dateView.setTextColor(ACCENTS[theme]);
+        dateView.setTextSize(15);
+        dateView.setGravity(Gravity.END);
+        dateView.setLetterSpacing(0.06f);
+        LinearLayout.LayoutParams dateLp = new LinearLayout.LayoutParams(-1, -2);
+        dateLp.bottomMargin = dp(22);
+        content.addView(dateView, dateLp);
 
         Map<String, ComponentName> apps = discoverApps();
 
@@ -219,8 +244,8 @@ public class LauncherActivity extends Activity {
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.RECTANGLE);
         d.setCornerRadius(dp(20));
-        d.setColor(0xFF263B55);
-        d.setStroke(dp(3), 0xFFB8D7FF);
+        d.setColor(FOCUS_COLORS[theme]);
+        d.setStroke(dp(3), ACCENTS[theme]);
         return d;
     }
 
@@ -228,7 +253,7 @@ public class LauncherActivity extends Activity {
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.RECTANGLE);
         d.setCornerRadius(dp(20));
-        d.setColor(0xD91B2A40);
+        d.setColor(TILE_COLORS[theme]);
         return d;
     }
 
@@ -244,7 +269,7 @@ public class LauncherActivity extends Activity {
 
         TextView header = new TextView(this);
         header.setText(title);
-        header.setTextColor(Color.WHITE);
+        header.setTextColor(ACCENTS[theme]);
         header.setTextSize(22);
         header.setLetterSpacing(0.02f);
         header.getPaint().setShadowLayer(6, 0, 2, Color.BLACK);
@@ -331,7 +356,7 @@ public class LauncherActivity extends Activity {
 
         TextView header = new TextView(this);
         header.setText("Settings");
-        header.setTextColor(Color.WHITE);
+        header.setTextColor(ACCENTS[theme]);
         header.setTextSize(22);
         header.setLetterSpacing(0.02f);
         header.getPaint().setShadowLayer(6, 0, 2, Color.BLACK);
@@ -348,6 +373,7 @@ public class LauncherActivity extends Activity {
         strip.setClipToPadding(false);
         strip.setPadding(dp(12), dp(16), dp(20), dp(16));
 
+        strip.addView(makeThemeTile());
         strip.addView(makeIntentTile("Android TV Settings",
                 new Intent().setComponent(new ComponentName(
                         "com.android.tv.settings", "com.android.tv.settings.MainSettings"))));
@@ -361,6 +387,18 @@ public class LauncherActivity extends Activity {
         hscroll.addView(strip);
         row.addView(hscroll);
         return row;
+    }
+
+    private View makeThemeTile() {
+        // A real tile, so remote OK, keyboard Enter and mouse click all work.
+        View tile = makeIntentTile("Theme: " + THEME_NAMES[theme], null);
+        tile.setContentDescription("Change theme. Current theme " + THEME_NAMES[theme]);
+        tile.setOnClickListener(v -> {
+            int next = (theme + 1) % THEME_NAMES.length;
+            getPreferences(MODE_PRIVATE).edit().putInt("theme", next).apply();
+            recreate();
+        });
+        return tile;
     }
 
     private View makeIntentTile(String label, Intent intent) {

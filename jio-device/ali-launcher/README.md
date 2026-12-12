@@ -22,7 +22,10 @@ auto-discovered (leanback launchers first, then regular launchers), plus a
 Settings row. Tiles are D-pad/mouse focusable with a soft blue focus ring and a short,
 interruptible scale/elevation transition (220 ms in, 160 ms out). The
 wallpaper has a lightweight gradient scrim for contrast; no bitmap blur or
-animation library is used. Back stays on Home.
+animation library is used. The Settings row has a Theme tile that cycles
+through Midnight, Ocean, and Warm; the choice persists across restarts.
+The clock also shows the local date. No network or location permission is
+needed, so weather is intentionally not shown. Back stays on Home.
 
 ## Build (JDK 17 + Android SDK platform 34 / build-tools 34)
 
