@@ -44,9 +44,19 @@ $sources = @(
 ) | ForEach-Object FullName
 # javac writes notes/deprecation warnings to stderr; only exit code matters.
 $prevPref = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-& "$JdkRoot\bin\javac.exe" --release 11 -cp $androidJar -d "$build\classes" $sources
+$javacOutput = & "$JdkRoot\bin\javac.exe" --release 11 -cp $androidJar -d "$build\classes" $sources 2>&1
+$javacExit = $LASTEXITCODE
 $ErrorActionPreference = $prevPref
-if ($LASTEXITCODE) { throw 'javac failed' }
+$javacOutput | ForEach-Object { Write-Host $_ }
+if ($javacExit) {
+  if ($env:GITHUB_ACTIONS) {
+    $javacOutput | Select-Object -Last 24 | ForEach-Object {
+      $safe = $_.ToString().Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A')
+      Write-Host "::error title=Java compilation::$safe"
+    }
+  }
+  throw 'javac failed'
+}
 Write-Host '== d8 (dex) =='
 & "$JdkRoot\bin\jar.exe" --create --file "$build\classes.jar" -C "$build\classes" .
 if ($LASTEXITCODE) { throw 'jar failed' }
