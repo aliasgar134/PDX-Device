@@ -31,6 +31,8 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import org.json.JSONArray;
+import org.json.JSONException;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -73,6 +75,7 @@ public class LauncherActivity extends Activity {
     private ImageView heroArt;
     private View focusedTile;
     private FrameLayout settingsOverlay;
+    private ScrollView categoryScroll;
     private Bitmap wallpaperBitmap;
     private ImageView wallpaperView;
     private String page = "home";
@@ -126,7 +129,7 @@ public class LauncherActivity extends Activity {
     @Override protected void onResume() { super.onResume(); if (!apps.isEmpty()) discoverAsync(); }
     @Override public void onBackPressed() {
         if ("settings".equals(page)) closeSettings();
-        else if ("visibility".equals(page)) showSettings();
+        else if ("visibility".equals(page) || "category".equals(page)) showSettings();
         else if (!"home".equals(page)) showHome();
     }
 
@@ -259,6 +262,13 @@ public class LauncherActivity extends Activity {
                     for (String pkg : (String[]) row[1]) if (apps.containsKey(pkg) && !hidden(pkg)) entries.add(apps.get(pkg));
                     if (!entries.isEmpty()) addRow(body, (String) row[0], entries);
                 }
+            }
+            for (String category : categories()) {
+                if (!prefs.getBoolean("category_visible_" + category, true)) continue;
+                List<App> entries = new ArrayList<>();
+                for (String pkg : categoryMembers(category))
+                    if (apps.containsKey(pkg) && !hidden(pkg)) entries.add(apps.get(pkg));
+                if (!entries.isEmpty()) addRow(body, category, entries);
             }
             List<App> all = new ArrayList<>();
             for (App app : apps.values()) if (!hidden(app.pkg)) all.add(app);
@@ -505,6 +515,18 @@ public class LauncherActivity extends Activity {
             body.addView(option("Move " + name, "Up", () -> { moveRow(name, -1); showSettings(); }));
             body.addView(option("Move " + name, "Down", () -> { moveRow(name, 1); showSettings(); }));
         }
+        section(body, "YOUR CATEGORIES");
+        body.addView(option("Create category", "Name and choose apps", this::createCategory));
+        for (String category : categories()) {
+            body.addView(option(category, "Edit apps", () -> showCategoryEditor(category)));
+            body.addView(option("Show " + category,
+                    prefs.getBoolean("category_visible_" + category, true) ? "Shown" : "Hidden", () -> {
+                prefs.edit().putBoolean("category_visible_" + category,
+                        !prefs.getBoolean("category_visible_" + category, true)).apply(); showSettings();
+            }));
+            body.addView(option("Move " + category, "Up", () -> { moveCategory(category, -1); showSettings(); }));
+            body.addView(option("Move " + category, "Down", () -> { moveCategory(category, 1); showSettings(); }));
+        }
         section(body, "APP VISIBILITY");
         body.addView(option("Manage hidden apps", "Choose apps", this::showVisibility));
         section(body, "ANDROID TV");
@@ -569,6 +591,75 @@ public class LauncherActivity extends Activity {
         List<String> names = new ArrayList<>();
         for (Object[] row : rows) names.add((String) row[0]);
         prefs.edit().putString("row_order", TextUtils.join(",", names)).apply();
+    }
+    private List<String> fromJson(String json) {
+        List<String> result = new ArrayList<>();
+        try {
+            JSONArray array = new JSONArray(json);
+            for (int i = 0; i < array.length(); i++) result.add(array.getString(i));
+        } catch (JSONException ignored) { }
+        return result;
+    }
+    private String toJson(List<String> values) { return new JSONArray(values).toString(); }
+    private List<String> categories() { return fromJson(prefs.getString("categories", "[]")); }
+    private List<String> categoryMembers(String name) {
+        return fromJson(prefs.getString("members_" + name, "[]"));
+    }
+    private void moveCategory(String name, int step) {
+        List<String> names = categories(); int index = names.indexOf(name);
+        if (index >= 0 && index + step >= 0 && index + step < names.size()) {
+            Collections.swap(names, index, index + step);
+            prefs.edit().putString("categories", toJson(names)).apply();
+        }
+    }
+    private void createCategory() {
+        EditText input = new EditText(this); input.setSingleLine(true); input.setTextColor(0xFF111111);
+        input.setHint("e.g. Games");
+        new android.app.AlertDialog.Builder(this).setTitle("New category")
+                .setView(input).setNegativeButton("Cancel", null)
+                .setPositiveButton("Create", (dialog, which) -> {
+                    String name = input.getText().toString().trim();
+                    boolean taken = false;
+                    for (String existing : categories()) if (existing.equalsIgnoreCase(name)) taken = true;
+                    for (Object[] row : ROWS) if (((String) row[0]).equalsIgnoreCase(name)) taken = true;
+                    if (name.isEmpty() || name.length() > 24 || taken || name.equalsIgnoreCase("All Apps")) {
+                        Toast.makeText(this, "Use a unique name of 1–24 characters", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    List<String> names = categories(); names.add(name);
+                    prefs.edit().putString("categories", toJson(names)).apply();
+                    showCategoryEditor(name);
+                }).show();
+    }
+    private void showCategoryEditor(String name) {
+        int previousY = "category".equals(page) && categoryScroll != null ? categoryScroll.getScrollY() : 0;
+        openPage("category");
+        LinearLayout body = column(); pad(body, 56, 28, 56, 48);
+        body.addView(action("‹  SETTINGS", this::showSettings));
+        body.addView(text(name, 36, WHITE));
+        body.addView(text("Select installed apps. The order below is the order on Home.", 17, MUTED));
+        List<String> members = categoryMembers(name);
+        List<App> sorted = new ArrayList<>(apps.values());
+        sorted.sort(Comparator.comparing(a -> a.label.toLowerCase(Locale.ROOT)));
+        for (App app : sorted) body.addView(option(app.label,
+                members.contains(app.pkg) ? "Included" : "Add", () -> {
+            List<String> changed = categoryMembers(name);
+            if (!changed.remove(app.pkg)) changed.add(app.pkg);
+            prefs.edit().putString("members_" + name, toJson(changed)).apply();
+            showCategoryEditor(name);
+        }));
+        section(body, "CATEGORY ACTIONS");
+        body.addView(option("Delete " + name, "Remove category only", () ->
+                new android.app.AlertDialog.Builder(this).setMessage("Delete category " + name + "? Apps stay installed.")
+                        .setNegativeButton("Cancel", null).setPositiveButton("Delete", (d, which) -> {
+                            List<String> changed = categories(); changed.remove(name);
+                            prefs.edit().putString("categories", toJson(changed))
+                                    .remove("members_" + name).remove("category_visible_" + name).apply();
+                            showSettings();
+                        }).show()));
+        categoryScroll = scroll(body);
+        root.addView(categoryScroll);
+        if (previousY > 0) categoryScroll.post(() -> categoryScroll.scrollTo(0, previousY));
     }
     private void showVisibility() {
         openPage("visibility");

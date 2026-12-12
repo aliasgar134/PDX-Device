@@ -5,7 +5,7 @@ Pure Java Android framework launcher; no runtime dependencies, ads, network or t
 ## Home
 
 - Projectivy-inspired wallpaper-led home: optional local still-image wallpaper loaded off-thread (built-in scenes if unavailable), focus-driven hero with app title, banner (or icon fallback) and short crossfade; 16:9 cards with artwork, labels, focus outline and inexpensive property-animation lift.
-- Curated editable `ROWS` constant near the top of `LauncherActivity.java`; Favorites (hold OK on an app), Recently opened rows from actual local launches, and an All Apps preview rail. Settings can hide and reorder curated rows at runtime.
+- Curated editable `ROWS` constant near the top of `LauncherActivity.java`; Favorites (hold OK on an app), Recently opened rows from actual local launches, and an All Apps preview rail. Settings can hide and reorder curated rows at runtime. Create your own categories, choose their apps, move the categories, hide them or delete them without uninstalling anything.
 - Separate adaptive-column searchable All Apps drawer; Settings → Manage hidden apps. Hidden apps remain installed. Search supports keyboard input; D-pad/Enter and mouse activate native focusable tiles.
 - Pinned top chrome with clock, Wi-Fi, apps and settings actions; rail focus scrolls towards a stable left pivot. Settings opens as a dimmed side panel over Home, with built-in gradient scene selection, motion on/off, speed, outline, 12/24-hour clock, row visibility/order and reset. Android TV, Wi-Fi, Apps and Developer shortcuts remain one click away. Back returns to Home.
 - Discovery is dispatched after the first home layout to a single worker. Banner/icon loading is lazy. No video wallpaper, bitmap blur or network weather.
