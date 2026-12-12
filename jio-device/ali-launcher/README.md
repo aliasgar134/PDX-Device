@@ -33,3 +33,17 @@ adb shell cmd package set-home-activity com.spocky.projengmenu/.ui.home.MainActi
 ```
 
 The minimum API is 26; the Jio box runs Android 11. See the [real-TV verification checklist](RESEARCH_AND_VERIFICATION.md) for before/after screenshots, D-pad/mouse/keyboard checks, and timing. The bundled wallpaper is an asset, **not** a screenshot of Ali running on the TV.
+
+## Owner-PC verification addendum (2026-12-13, real JMSC200A)
+
+Superseding the sandbox note above: this Arena build was built on the
+owner PC with `build-apk.ps1` (JDK 17 + SDK 34), installed on the real
+TV, and set as default HOME. Cold start (`am start -W` after
+force-stop): **325 ms**. On-TV screenshots verified by the owner side:
+scenic home with quick-access panel + Quick Launch/All Apps rails,
+searchable drawer grid, and the "Make it yours" settings panel
+(motion, wallpaper, brightness, adaptive accent). This build is the
+merged mainline (Arena branch `arena/25c0259a-pdx-device` merged over
+the interim v2; launcher files taken from Arena). Its debug keystore
+is the owner-held signer for updates (`-KeystorePath`); a different
+keystore requires a one-time uninstall.

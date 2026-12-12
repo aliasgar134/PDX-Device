@@ -21,5 +21,7 @@ __pycache__/
 # Ali Launcher artifacts
 jio-device/ali-launcher/build-manual/
 jio-device/ali-launcher/AliLauncher-debug.apk
+jio-device/phone-remote/build-manual/
+jio-device/phone-remote/AliRemote-debug.apk
 *.idsig
 *.keystore

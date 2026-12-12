@@ -55,6 +55,25 @@ Serial RNOSBLKGE076154. All statements below are measured, not assumed.
    Requires multi-hour reliability testing first. Cloud sync (phones ↔
    Supabase) must work fully with the Jio box switched off.
 
+## Protocol B live test (2026-12-13, Session 2 + owner present)
+
+- `jio-device/agent/heartbeat.py` adapted to canonical protocol B
+  (PerJarvis `/api/devices/enroll` + `/api/devices/heartbeat`), branch
+  `jio/protocol-b-heartbeat`. Protocol A Edge Functions remain dormant.
+- Box enrolled from Termux via SSH: deviceId
+  `49fc018a-0a7a-4138-ace4-1233623d2059`, first heartbeat HTTP 200
+  `fulfilledStatusRequests:0`. Loop (`--loop 60`, nohup) verified beating
+  every ~60s after SSH disconnect (log `/sdcard/pdx/heartbeat.log`).
+- Dashboard (PerJarvis) Overview: "Registered devices 3, 3 recently
+  online" — Jio JMSC200A (PDX box) + honor + redmi8a.
+- **Reboot persistence still pending:** Termux:Boot is not installed on
+  the box; after a reboot the loop must be restarted manually
+  (`sh /sdcard/pdx/pdx-setup.sh` for SSH, then the loop command) until
+  a boot hook is installed/tested. Do not claim unattended reboot
+  recovery for the box yet.
+- Token storage: `/sdcard/pdx_device.json` (mode 0600 best-effort on
+  shared storage); never commit it (see `.gitignore`).
+
 ## Security note
 ADB :5555 on the home LAN means any device already on the trusted LAN
 with an authorized key can control the box. Keep it on the home Wi-Fi
