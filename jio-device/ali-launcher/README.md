@@ -6,8 +6,10 @@ Pure Java Android framework launcher; no runtime dependencies, ads, network or t
 
 The default **Deck** layout is inspired by Prism's one-screen hierarchy: a large
 last-used/favorite app tile, an app grid ending in All Apps, and a dock with
-All Apps, Wi-Fi, Android settings and Personalize. Settings can switch back
-to the curated **Rows** layout. This is our own Android-app UI; Prism's LG
+All Apps, Wi-Fi, Android settings and Personalize. Settings cycles between
+**Deck**, curated **Rows**, and larger-art **Cinema** rails. On Home, typing
+an app name opens the filtered app drawer; the remote Search key opens it
+empty and Menu opens Ali Settings. This is our own Android-app UI; Prism's LG
 remote bridge and Home Assistant functions are not part of Ali.
 
 

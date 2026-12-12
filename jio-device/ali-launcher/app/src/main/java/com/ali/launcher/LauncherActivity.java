@@ -22,6 +22,7 @@ import android.provider.Settings;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.DecelerateInterpolator;
@@ -114,6 +115,10 @@ public class LauncherActivity extends Activity {
     }
     private int dp(float n) { return (int) (n * getResources().getDisplayMetrics().density + .5f); }
     private boolean motion() { return prefs.getBoolean("motion", true); }
+    // 0 = one-screen Deck, 1 = category Rails, 2 = larger-art Cinema rails.
+    private int layoutMode() {
+        return Math.floorMod(prefs.getInt("layout_mode", prefs.getBoolean("deck_layout", true) ? 0 : 1), 3);
+    }
     private int scene() { return Math.floorMod(prefs.getInt("scene", 0), SCENES.length); }
     private int accent() { return prefs.getBoolean("adaptive", true) ? wallpaperAccent : ACCENT; }
     private String displayName(App app) { return prefs.getString("alias_" + app.pkg, app.label); }
@@ -157,6 +162,18 @@ public class LauncherActivity extends Activity {
         super.onResume();
         if (initialResumePending) initialResumePending = false;
         else discoverAsync();
+    }
+    @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if ("home".equals(page)) {
+            if (keyCode == KeyEvent.KEYCODE_SEARCH) { showDrawer(""); return true; }
+            if (keyCode == KeyEvent.KEYCODE_MENU) { showSettings(); return true; }
+            int character = event.getUnicodeChar();
+            if (event.getRepeatCount() == 0 && !event.isAltPressed() && !event.isCtrlPressed()
+                    && Character.isLetterOrDigit(character)) {
+                showDrawer(String.valueOf((char) character)); return true;
+            }
+        }
+        return super.onKeyDown(keyCode, event);
     }
     @Override public void onBackPressed() {
         if ("settings".equals(page)) closeSettings();
@@ -335,13 +352,14 @@ public class LauncherActivity extends Activity {
         pad(top, 56, 12, 56, 12);
         top.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0xFF0B1A29, 0xF00B1A29}));
-        if (prefs.getBoolean("deck_layout", true)) {
+        if (layoutMode() == 0) {
             buildDeck(body);
             attachHome(body, top);
             return;
         }
         hero = new FrameLayout(this); hero.setBackground(shape(0x4411293B, 24, 0)); hero.setClipToOutline(true);
-        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-1, dp(230)); hp.topMargin = dp(20); hp.bottomMargin = dp(20);
+        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-1, dp(layoutMode() == 2 ? 290 : 230));
+        hp.topMargin = dp(20); hp.bottomMargin = dp(20);
         body.addView(hero, hp);
         heroArt = new ImageView(this); heroArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
         heroArt.setAlpha(.72f);
@@ -543,7 +561,8 @@ public class LauncherActivity extends Activity {
     private View card(App app, boolean compact) {
         FrameLayout tile = new FrameLayout(this); tile.setFocusable(true); tile.setClickable(true);
         tile.setBackground(shape(PANEL, 18, 0)); tile.setClipToOutline(true);
-        int width = compact ? 175 : 260, height = compact ? 128 : 160;
+        int width = compact ? 175 : layoutMode() == 2 ? 328 : 260;
+        int height = compact ? 128 : layoutMode() == 2 ? 195 : 160;
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(width), dp(height)); lp.rightMargin = dp(18);
         tile.setLayoutParams(lp);
         ImageView image = new ImageView(this); image.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -654,7 +673,7 @@ public class LauncherActivity extends Activity {
                 focusedTile = v;
                 lastFocusedPkg = app.pkg;
                 if (appColors.containsKey(app.pkg)) tintAmbient(appColors.get(app.pkg));
-                if (prefs.getBoolean("deck_layout", true)) {
+                if (layoutMode() == 0) {
                     if (focusStatus != null)
                         focusStatus.setText(displayName(app) + "  ·  OK to open  ·  Hold OK for app actions");
                     return; // The lead tile must always describe the app it actually launches.
@@ -795,8 +814,8 @@ public class LauncherActivity extends Activity {
         body.addView(text("Make it yours", 38, WHITE));
         body.addView(text("Ali Launcher  /  personal controls", 17, MUTED));
         section(body, "LAYOUT");
-        body.addView(option("Home layout", prefs.getBoolean("deck_layout", true) ? "Deck" : "Rows", () -> {
-            prefs.edit().putBoolean("deck_layout", !prefs.getBoolean("deck_layout", true)).apply();
+        body.addView(option("Home layout", new String[]{"Deck", "Rows", "Cinema"}[layoutMode()], () -> {
+            prefs.edit().putInt("layout_mode", (layoutMode() + 1) % 3).apply();
             showHome(); showSettings();
         }));
         section(body, "APPEARANCE");
