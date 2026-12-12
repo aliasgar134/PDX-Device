@@ -7,7 +7,10 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ContentResolver;
 import android.content.Context;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
@@ -18,6 +21,7 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -107,7 +111,22 @@ public class MainActivity extends Activity {
     private LinearLayout appsList;
     private TextView uploadState;
 
-    private TextView jarvisTranscript, jarvisResult;
+    private TextView jarvisTranscript, jarvisResult, listenToggle;
+    private boolean listenOn = false;
+
+    private final BroadcastReceiver jarvisStateReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context ctx, Intent intent) {
+            String state = intent.getStringExtra("state");
+            String text = intent.getStringExtra("text");
+            if (text == null) return;
+            if ("heard".equals(state) && jarvisTranscript != null) {
+                jarvisTranscript.setText(text);
+            } else if (jarvisResult != null) {
+                jarvisResult.setText(text);
+            }
+            updateListenToggle();
+        }
+    };
 
     private final Runnable liveRunnable = new Runnable() {
         @Override public void run() {
@@ -124,6 +143,16 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences("ali_remote", MODE_PRIVATE);
         vibrator = (Vibrator) getSystemService(VIBRATOR_SERVICE);
+        listenOn = prefs.getBoolean("alwaysListen", true);
+        try {
+            IntentFilter f = new IntentFilter(JarvisListenService.ACTION_STATE);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(jarvisStateReceiver, f, RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(jarvisStateReceiver, f);
+            }
+        } catch (Exception ignored) {
+        }
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -160,9 +189,60 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        // Hands-free: if enabled and mic granted, (re)start the listener.
+        if (listenOn && checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED) {
+            startListenService();
+        }
+        updateListenToggle();
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
         liveView = false;
+    }
+
+    private void startListenService() {
+        try {
+            Intent i = new Intent(this, JarvisListenService.class);
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
+            else startService(i);
+        } catch (Exception e) {
+            toast("Listen start failed: " + e.getMessage());
+        }
+        updateListenToggle();
+    }
+
+    private void stopListenService() {
+        try {
+            stopService(new Intent(this, JarvisListenService.class));
+        } catch (Exception ignored) {
+        }
+        updateListenToggle();
+    }
+
+    private boolean isListenRunning() {
+        try {
+            android.app.ActivityManager am =
+                    (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            for (android.app.ActivityManager.RunningServiceInfo s : am.getRunningServices(30)) {
+                if (s.service.getClassName().equals(JarvisListenService.class.getName())) return true;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    private void updateListenToggle() {
+        if (listenToggle == null) return;
+        boolean running = isListenRunning();
+        listenToggle.setText(running
+                ? "● Always listening for “Jarvis” — tap to stop"
+                : (listenOn ? "Always listen for “Jarvis” — tap to start" : "Always listen for “Jarvis”: OFF — tap to enable"));
+        listenToggle.setTextColor(running ? C_ACCENT : C_TEXT);
     }
 
     @Override
@@ -1045,7 +1125,33 @@ public class MainActivity extends Activity {
         desc.setTextSize(14);
         desc.setPadding(0, 0, 0, dp(12));
         card.addView(desc);
-        TextView mic = btn("🎤 Tap & speak to Jarvis", C_BLUE);
+        listenToggle = btn("Always listen for “Jarvis” — tap to enable", C_CARD2);
+        LinearLayout.LayoutParams togLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(56));
+        togLp.bottomMargin = dp(12);
+        listenToggle.setLayoutParams(togLp);
+        listenToggle.setOnClickListener(v -> {
+            haptic();
+            if (isListenRunning()) {
+                listenOn = false;
+                prefs.edit().putBoolean("alwaysListen", false).apply();
+                stopListenService();
+            } else {
+                listenOn = true;
+                prefs.edit().putBoolean("alwaysListen", true).apply();
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                        != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_PERM);
+                    toast("Allow microphone — listening starts right after");
+                } else {
+                    startListenService();
+                }
+            }
+            updateListenToggle();
+        });
+        card.addView(listenToggle);
+
+        TextView mic = btn("🎤 Tap & speak (one-shot)", C_BLUE);
         mic.setTextSize(18);
         LinearLayout.LayoutParams micLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(64));
@@ -1067,7 +1173,7 @@ public class MainActivity extends Activity {
 
         page.addView(section("About always-listening"));
         TextView note = new TextView(this);
-        note.setText("True hands-free “Jarvis” wake-word listening runs on the Redmi hub in Termux (Session-2 lane, battery-aware polling). This app gives you the same voice actions on tap. WhatsApp opens ready-to-send (Android blocks silent auto-send); TV text needs a focused field on the TV.");
+        note.setText("Hands-free: turn ON “Always listen” above (mic permission), keep Ali Remote installed, and just say “Jarvis …” — a beep/vibration confirms the wake word, then speak the command (or say it in the same breath). It uses Android speech recognition in a foreground service (persistent notification, Stop action in the notification). WhatsApp opens ready-to-send (Android blocks silent auto-send); TV text needs a focused field on the TV. Future aligned path: Wyoming wake/STT services (PerJarvis milestone-1) hosted server-side.");
         note.setTextColor(C_SUB);
         note.setTextSize(13);
         page.addView(note);
@@ -1207,7 +1313,21 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onRequestPermissionsResult(int req, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(req, perms, results);
+        if (req == REQ_PERM && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED
+                && listenOn) {
+            startListenService();
+        }
+        updateListenToggle();
+    }
+
+    @Override
     protected void onDestroy() {
+        try {
+            unregisterReceiver(jarvisStateReceiver);
+        } catch (Exception ignored) {
+        }
         bg.shutdownNow();
         super.onDestroy();
     }
