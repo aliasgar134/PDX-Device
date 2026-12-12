@@ -4,10 +4,8 @@ import android.app.Activity;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
-import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -17,9 +15,7 @@ import android.provider.Settings;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
-import android.view.KeyEvent;
 import android.view.View;
-import android.view.ViewGroup;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
 import android.widget.EditText;
@@ -46,6 +42,7 @@ import java.util.Set;
 import java.util.HashSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 /** Pure framework, remote-first home. Edit ROWS to change curated rows. */
 public class LauncherActivity extends Activity {
@@ -62,21 +59,20 @@ public class LauncherActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService loader = Executors.newSingleThreadExecutor();
     private final Map<String, App> apps = new LinkedHashMap<>();
-    private final Map<String, Drawable> art = new HashMap<>();
+    private final Map<String, Drawable> art = new LinkedHashMap<>();
+    private final Map<String, List<Consumer<Drawable>>> artWaiters = new HashMap<>();
     private SharedPreferences prefs;
     private FrameLayout root;
-    private LinearLayout homeContent;
     private FrameLayout hero;
     private TextView heroTitle, heroDetail, clock;
     private ImageView heroArt;
-    private View heroShade;
     private View focusedTile;
     private String page = "home";
     private int generation;
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (clock != null) clock.setText(new SimpleDateFormat(
-                    prefs.getBoolean("clock_24", false) ? "EEE d MMM  •  HH:mm" : "EEE d MMM  •  h:mm a",
+                    prefs.getBoolean("clock_24", false) ? "HH:mm" : "h:mm a",
                     Locale.getDefault()).format(new Date()));
             ui.postDelayed(this, 20000);
         }
@@ -139,7 +135,7 @@ public class LauncherActivity extends Activity {
             }
             ui.post(() -> {
                 if (isFinishing() || isDestroyed() || request != generation) return;
-                apps.clear(); apps.putAll(found); art.clear();
+                apps.clear(); apps.putAll(found); art.clear(); artWaiters.clear();
                 if ("home".equals(page)) showHome();
                 else if ("drawer".equals(page)) showDrawer("");
             });
@@ -153,14 +149,13 @@ public class LauncherActivity extends Activity {
     private void showHome() {
         openPage("home");
         LinearLayout body = column(); body.setClipChildren(false); pad(body, 56, 24, 56, 64);
-        homeContent = body;
         LinearLayout top = new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL);
         TextView brand = text("ALI  /  HOME", 19, ACCENT); brand.setLetterSpacing(.17f);
         top.addView(brand, new LinearLayout.LayoutParams(0, dp(48), 1));
         top.addView(action("ALL APPS  ›", () -> showDrawer("")));
         top.addView(action("SETTINGS  ⚙", this::showSettings));
-        clock = text("", 18, WHITE); clock.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        if (prefs.getBoolean("clock", true)) top.addView(clock, new LinearLayout.LayoutParams(dp(230), dp(48)));
+        clock = text("", 28, WHITE); clock.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        if (prefs.getBoolean("clock", true)) top.addView(clock, new LinearLayout.LayoutParams(dp(290), dp(48)));
         body.addView(top);
         hero = new FrameLayout(this); hero.setBackground(new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR, SCENES[scene()])); hero.setClipToOutline(true);
@@ -168,12 +163,12 @@ public class LauncherActivity extends Activity {
         body.addView(hero, hp);
         heroArt = new ImageView(this); heroArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
         hero.addView(heroArt, new FrameLayout.LayoutParams(-1, -1));
-        heroShade = new View(this);
+        View heroShade = new View(this);
         heroShade.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
                 new int[]{0xF2091728, 0xE608192B, 0x5008192B}));
         hero.addView(heroShade, new FrameLayout.LayoutParams(-1, -1));
         LinearLayout heroCopy = column(); pad(heroCopy, 36, 25, 24, 16);
-        TextView eyebrow = text("YOUR SPACE  ·  READY TO WATCH", 14, ACCENT); eyebrow.setLetterSpacing(.1f);
+        TextView eyebrow = text(new SimpleDateFormat("EEEE  •  d MMMM", Locale.getDefault()).format(new Date()), 16, ACCENT); eyebrow.setLetterSpacing(.1f);
         heroCopy.addView(eyebrow);
         heroTitle = text("Welcome home", 39, WHITE); heroTitle.setSingleLine(true);
         heroCopy.addView(heroTitle);
@@ -225,14 +220,10 @@ public class LauncherActivity extends Activity {
         ImageView image = new ImageView(this); image.setScaleType(ImageView.ScaleType.CENTER_CROP);
         tile.addView(image, new FrameLayout.LayoutParams(-1, -1));
         // Package artwork is loaded only after first frame and retained by package.
-        ui.post(() -> {
-            if (image.getParent() != null) {
-                Drawable d = artwork(app);
-                if (d != null && d.getIntrinsicWidth() > 0 && d.getIntrinsicHeight() > 0
-                        && d.getIntrinsicWidth() < d.getIntrinsicHeight() * 1.4f)
-                    image.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-                image.setImageDrawable(d);
-            }
+        requestArtwork(app, d -> {
+            if (image.getParent() == null) return;
+            image.setScaleType(isPortrait(d) ? ImageView.ScaleType.CENTER_INSIDE : ImageView.ScaleType.CENTER_CROP);
+            image.setImageDrawable(d);
         });
         View gradient = new View(this);
         gradient.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
@@ -247,14 +238,32 @@ public class LauncherActivity extends Activity {
         tile.setOnLongClickListener(v -> { toggleFavorite(app.pkg); return true; });
         return tile;
     }
-    private Drawable artwork(App app) {
-        if (art.containsKey(app.pkg)) return art.get(app.pkg);
-        Drawable d = null;
-        PackageManager pm = getPackageManager();
-        try { d = pm.getActivityBanner(app.component); } catch (Exception ignored) { }
-        if (d == null) try { d = pm.getApplicationBanner(app.pkg); } catch (Exception ignored) { }
-        if (d == null) try { d = pm.getApplicationIcon(app.pkg); } catch (Exception ignored) { }
-        art.put(app.pkg, d); return d;
+    private boolean isPortrait(Drawable d) {
+        return d != null && d.getIntrinsicWidth() > 0 && d.getIntrinsicHeight() > 0
+                && d.getIntrinsicWidth() < d.getIntrinsicHeight() * 1.4f;
+    }
+    private void requestArtwork(App app, Consumer<Drawable> callback) {
+        if (art.containsKey(app.pkg)) { callback.accept(art.get(app.pkg)); return; }
+        List<Consumer<Drawable>> waiting = artWaiters.get(app.pkg);
+        if (waiting != null) { waiting.add(callback); return; }
+        waiting = new ArrayList<>(); waiting.add(callback); artWaiters.put(app.pkg, waiting);
+        final int request = generation;
+        loader.execute(() -> {
+            Drawable d = null;
+            PackageManager pm = getPackageManager();
+            try { d = pm.getActivityBanner(app.component); } catch (Exception ignored) { }
+            if (d == null) try { d = pm.getApplicationBanner(app.pkg); } catch (Exception ignored) { }
+            if (d == null) try { d = pm.getApplicationIcon(app.pkg); } catch (Exception ignored) { }
+            final Drawable result = d;
+            ui.post(() -> {
+                if (request != generation || isDestroyed()) return;
+                // Limit retained artwork on small-memory boxes. Visible views retain their own drawable.
+                if (art.size() >= 24) art.remove(art.keySet().iterator().next());
+                art.put(app.pkg, result);
+                List<Consumer<Drawable>> callbacks = artWaiters.remove(app.pkg);
+                if (callbacks != null) for (Consumer<Drawable> consumer : callbacks) consumer.accept(result);
+            });
+        });
     }
     private void focus(View tile, App app) {
         tile.setOnFocusChangeListener((v, yes) -> {
@@ -269,17 +278,17 @@ public class LauncherActivity extends Activity {
                 focusedTile = v;
                 heroTitle.setText(app.label);
                 heroDetail.setText("Press OK to open  ·  Hold OK to favorite");
-                Drawable image = artwork(app);
-                if (image != null && image.getIntrinsicWidth() > 0 && image.getIntrinsicHeight() > 0
-                        && image.getIntrinsicWidth() < image.getIntrinsicHeight() * 1.4f)
-                    heroArt.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-                else heroArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                if (motion()) {
-                    heroArt.animate().cancel(); heroArt.animate().alpha(0f).setDuration(100).withEndAction(() -> {
-                        if (focusedTile != v || !"home".equals(page)) return;
-                        heroArt.setImageDrawable(image); heroArt.animate().alpha(1f).setDuration(220).start();
-                    }).start();
-                } else heroArt.setImageDrawable(image);
+                requestArtwork(app, image -> {
+                    if (focusedTile != v || !"home".equals(page)) return;
+                    heroArt.setScaleType(isPortrait(image) ? ImageView.ScaleType.CENTER_INSIDE
+                            : ImageView.ScaleType.CENTER_CROP);
+                    if (motion()) {
+                        heroArt.animate().cancel(); heroArt.animate().alpha(0f).setDuration(100).withEndAction(() -> {
+                            if (focusedTile != v || !"home".equals(page)) return;
+                            heroArt.setImageDrawable(image); heroArt.animate().alpha(1f).setDuration(220).start();
+                        }).start();
+                    } else { heroArt.setAlpha(1f); heroArt.setImageDrawable(image); }
+                });
             }
         });
     }
@@ -318,7 +327,11 @@ public class LauncherActivity extends Activity {
         EditText search = new EditText(this); search.setSingleLine(true); search.setTextColor(WHITE);
         search.setHintTextColor(MUTED); search.setHint("Search installed apps"); search.setText(query);
         search.setInputType(InputType.TYPE_CLASS_TEXT); body.addView(search, new LinearLayout.LayoutParams(-1, dp(58)));
-        GridLayout grid = new GridLayout(this); grid.setColumnCount(5); pad(grid, 8, 20, 0, 10);
+        int usableDp = (int) (getResources().getDisplayMetrics().widthPixels
+                / getResources().getDisplayMetrics().density) - 112;
+        int columns = Math.max(2, Math.min(5, usableDp / 204));
+        int cardWidth = Math.max(128, usableDp / columns - 16);
+        GridLayout grid = new GridLayout(this); grid.setColumnCount(columns); pad(grid, 8, 20, 0, 10);
         body.addView(grid); root.addView(scroll(body));
         Runnable populate = () -> {
             grid.removeAllViews(); String filter = search.getText().toString().toLowerCase(Locale.ROOT);
@@ -326,7 +339,7 @@ public class LauncherActivity extends Activity {
             sorted.sort(Comparator.comparing(a -> a.label.toLowerCase(Locale.ROOT)));
             for (App app : sorted) if (!hidden(app.pkg) && app.label.toLowerCase(Locale.ROOT).contains(filter)) {
                 View tile = card(app, true); GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
-                lp.width = dp(190); lp.height = dp(144); lp.setMargins(0, 0, dp(14), dp(16)); grid.addView(tile, lp);
+                lp.width = dp(cardWidth); lp.height = dp(144); lp.setMargins(0, 0, dp(14), dp(16)); grid.addView(tile, lp);
             }
             if (grid.getChildCount() == 0) grid.addView(text("No matching apps", 20, MUTED));
         };

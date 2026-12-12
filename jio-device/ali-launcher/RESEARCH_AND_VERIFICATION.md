@@ -10,7 +10,7 @@ Read `docs/PDX_DEVICE_API.md` first. This is a launcher-only change: no cloud cr
 | [Tigris](https://github.com/lesnolie/Tigris) (~714) | 16:9 branded banners with fallback, Top Shelf/dock distinction and grouped settings. Its README notes removal of a screenshot-based app switcher to cut image overhead: we likewise avoid screenshots/video and show package banners or icons. |
 | [tvOS-Launcher](https://github.com/techgenius1/tvOS-Launcher) (~697) | Pure Java/no runtime dependencies, 5-column apps popup and hidden apps, customizable appearance. Adapted as framework-only drawer, persistent visibility and settings; no background network wallpaper feed. |
 | [nielsvanvelzen/tv-launcher](https://github.com/nielsvanvelzen/tv-launcher) (~501) | Big-screen app grid and optional mobile launch entries; README cautions that WallpaperManager actions aren't implemented on some TVs. Adapted with built-in gradients instead of relying on TV wallpaper APIs. |
-| [FLauncher fork](https://github.com/osrosal/flauncher) (~320) | Categories, category ordering, row/grid choice, wallpaper and Android Settings access. Adapted curated ROWS + separate grid; runtime row visibility but reorder still needs code edit. |
+| [FLauncher fork](https://github.com/osrosal/flauncher) (~320) | Categories, category ordering, row/grid choice, wallpaper and Android Settings access. Adapted curated ROWS + separate grid; runtime row visibility and ordering are stored locally. |
 | [LTvLauncher](https://github.com/leanbitlab-org/LtvLauncher) (~519) | High-visibility focus, theme/focus settings, smart navigation and icon caching. Adapted outline toggle, lazy artwork cache and settings screen; no extra services. |
 
 ## Design and verification boundary
