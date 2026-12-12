@@ -23,6 +23,7 @@ import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.DecelerateInterpolator;
@@ -89,6 +90,7 @@ public class LauncherActivity extends Activity {
     private int wallpaperAccent = ACCENT;
     private View wallpaperShade;
     private View ambientWash;
+    private final List<List<View>> landscapeRows = new ArrayList<>();
     private final Map<String, Integer> appColors = new HashMap<>();
     private ImageView wallpaperView;
     private String page = "home";
@@ -116,11 +118,8 @@ public class LauncherActivity extends Activity {
     }
     private int dp(float n) { return (int) (n * getResources().getDisplayMetrics().density + .5f); }
     private boolean motion() { return prefs.getBoolean("motion", true); }
-    // 0 = Deck, 1 = category Rails, 2 = Cinema, 3 = scenic Landscape.
-    private int layoutMode() {
-        int previous = prefs.contains("deck_layout") ? (prefs.getBoolean("deck_layout", true) ? 0 : 1) : 3;
-        return Math.floorMod(prefs.getInt("layout_mode", previous), 4);
-    }
+    // One home composition only: the supplied scenic, two-rail layout.
+    private int layoutMode() { return 3; }
     private int scene() { return Math.floorMod(prefs.getInt("scene", 0), SCENES.length); }
     private int accent() { return prefs.getBoolean("adaptive", true) ? wallpaperAccent : ACCENT; }
     private String displayName(App app) { return prefs.getString("alias_" + app.pkg, app.label); }
@@ -262,6 +261,7 @@ public class LauncherActivity extends Activity {
     }
     private void openPage(String next) {
         page = next; root.removeAllViews(); settingsOverlay = null; focusedTile = null;
+        landscapeRows.clear();
         focusStatus = null;
         wallpaperView = new ImageView(this);
         wallpaperView.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -478,9 +478,12 @@ public class LauncherActivity extends Activity {
         List<App> picks = new ArrayList<>(); Set<String> seen = new HashSet<>();
         for (App app : selected("favorites")) if (seen.add(app.pkg)) picks.add(app);
         for (App app : selected("recent")) if (seen.add(app.pkg)) picks.add(app);
-        for (Object[] row : ROWS) for (String pkg : (String[]) row[1]) {
-            App app = apps.get(pkg);
-            if (app != null && !hidden(pkg) && seen.add(pkg)) picks.add(app);
+        for (Object[] row : orderedRows()) {
+            if (!prefs.getBoolean("row_" + row[0], true)) continue;
+            for (String pkg : (String[]) row[1]) {
+                App app = apps.get(pkg);
+                if (app != null && !hidden(pkg) && seen.add(pkg)) picks.add(app);
+            }
         }
         if (picks.isEmpty()) for (App app : apps.values()) if (!hidden(app.pkg)) {
             picks.add(app); if (picks.size() == 8) break;
@@ -491,6 +494,15 @@ public class LauncherActivity extends Activity {
         all.sort(Comparator.comparing(a -> displayName(a).toLowerCase(Locale.ROOT)));
         if (!all.isEmpty()) addLandscapeRow(body, "ALL APPS  /  MORE IN THE DRAWER",
                 all.subList(0, Math.min(12, all.size())));
+        for (String category : categories()) {
+            if (!prefs.getBoolean("category_visible_" + category, true)) continue;
+            List<App> members = new ArrayList<>();
+            for (String pkg : categoryMembers(category)) {
+                App app = apps.get(pkg);
+                if (app != null && !hidden(pkg)) members.add(app);
+            }
+            if (!members.isEmpty()) addLandscapeRow(body, category.toUpperCase(Locale.ROOT), members);
+        }
         if (all.isEmpty()) body.addView(text(scanFailed ? "App scan failed. Return Home to retry."
                 : scanComplete ? "No launchable apps found." : "Finding your apps…", 18, WHITE));
     }
@@ -501,15 +513,34 @@ public class LauncherActivity extends Activity {
         rail.setHorizontalScrollBarEnabled(false); rail.setClipChildren(false);
         LinearLayout strip = new LinearLayout(this); strip.setClipChildren(false);
         pad(strip, 8, 8, 12, 12);
+        List<View> rowTiles = new ArrayList<>();
         for (App app : entries) {
             View tile = landscapeCard(app);
+            tile.setId(View.generateViewId());
+            if (!rowTiles.isEmpty()) {
+                View previous = rowTiles.get(rowTiles.size() - 1);
+                previous.setNextFocusRightId(tile.getId()); tile.setNextFocusLeftId(previous.getId());
+            }
+            rowTiles.add(tile);
             View.OnFocusChangeListener original = tile.getOnFocusChangeListener();
             tile.setOnFocusChangeListener((view, yes) -> {
                 original.onFocusChange(view, yes);
-                if (yes) rail.smoothScrollTo(Math.max(0, view.getLeft() - dp(48)), 0);
+                if (yes) {
+                    int target = Math.max(0, view.getLeft() - dp(48));
+                    if (motion()) rail.smoothScrollTo(target, 0); else rail.scrollTo(target, 0);
+                }
             });
             strip.addView(tile);
         }
+        if (!landscapeRows.isEmpty()) {
+            List<View> above = landscapeRows.get(landscapeRows.size() - 1);
+            for (int i = 0; i < Math.max(above.size(), rowTiles.size()); i++) {
+                View up = above.get(Math.min(i, above.size() - 1));
+                View down = rowTiles.get(Math.min(i, rowTiles.size() - 1));
+                up.setNextFocusDownId(down.getId()); down.setNextFocusUpId(up.getId());
+            }
+        }
+        landscapeRows.add(rowTiles);
         rail.addView(strip);
         LinearLayout.LayoutParams railLp = new LinearLayout.LayoutParams(-1, dp(106));
         body.addView(rail, railLp);
@@ -531,6 +562,7 @@ public class LauncherActivity extends Activity {
         tile.setContentDescription(displayName(app) + ". Hold OK for actions");
         focus(tile, app); tile.setOnClickListener(v -> launch(app));
         tile.setOnLongClickListener(v -> { showAppActions(app); return true; });
+        tile.setOnContextClickListener(v -> { showAppActions(app); return true; });
         return tile;
     }
     private void buildDeck(LinearLayout body) {
@@ -749,24 +781,30 @@ public class LauncherActivity extends Activity {
         if (motion()) ambientWash.animate().alpha(1f).setDuration(180).start();
         else ambientWash.setAlpha(1f);
     }
-    private LayerDrawable focusHalo() {
+    private LayerDrawable focusHalo(int radius) {
         // Two inset strokes read as a soft halo at TV distance without bitmap blur.
         int color = accent();
         int aura = Color.argb(105, Color.red(color), Color.green(color), Color.blue(color));
-        GradientDrawable outer = shape(0x00000000, 18, aura);
+        GradientDrawable outer = shape(0x00000000, radius, aura);
         outer.setStroke(dp(8), aura);
-        GradientDrawable inner = shape(0x00000000, 16, WHITE);
+        GradientDrawable inner = shape(0x00000000, radius - 2, WHITE);
         inner.setStroke(dp(2), WHITE);
         LayerDrawable halo = new LayerDrawable(new Drawable[]{outer, inner});
         halo.setLayerInset(1, dp(4), dp(4), dp(4), dp(4));
         return halo;
     }
     private void focus(View tile, App app) {
+        tile.setOnHoverListener((v, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_HOVER_ENTER) v.requestFocus();
+            return false; // keep normal mouse click and pointer events working
+        });
         tile.setOnFocusChangeListener((v, yes) -> {
             v.animate().cancel();
-            v.setBackground(shape(yes ? 0xFF28475D : PANEL, 18, 0));
+            int radius = layoutMode() == 3 ? 12 : 18;
+            v.setBackground(shape(yes ? (layoutMode() == 3 ? 0xC02F3054 : 0xFF28475D)
+                    : (layoutMode() == 3 ? 0xA827203B : PANEL), radius, 0));
             // Foreground sits above the banner and scrim; a background border is obscured by artwork.
-            v.setForeground(yes && prefs.getBoolean("outline", true) ? focusHalo() : null);
+            v.setForeground(yes && prefs.getBoolean("outline", true) ? focusHalo(radius) : null);
             v.setElevation(yes ? dp(14) : 0);
             if (motion()) v.animate().scaleX(yes ? 1.055f : 1f).scaleY(yes ? 1.055f : 1f)
                     .setDuration(yes ? speed() : speed() * 2 / 3).setInterpolator(yes ? new OvershootInterpolator(.6f) : new DecelerateInterpolator()).start();
@@ -916,11 +954,6 @@ public class LauncherActivity extends Activity {
         View back = action("‹  HOME", this::closeSettings); body.addView(back);
         body.addView(text("Make it yours", 38, WHITE));
         body.addView(text("Ali Launcher  /  personal controls", 17, MUTED));
-        section(body, "LAYOUT");
-        body.addView(option("Home layout", new String[]{"Deck", "Rows", "Cinema", "Landscape"}[layoutMode()], () -> {
-            prefs.edit().putInt("layout_mode", (layoutMode() + 1) % 4).apply();
-            showHome(); showSettings();
-        }));
         section(body, "APPEARANCE");
         body.addView(option("Motion", motion() ? "On" : "Off", () -> { prefs.edit().putBoolean("motion", !motion()).apply(); showSettings(); }));
         body.addView(option("Choose wallpaper", "Local picture", () -> {
