@@ -1,98 +1,48 @@
-# Ali Launcher — owned Android TV home screen (Jio JMSC200A)
+# Ali Launcher — Android TV home (Jio JMSC200A)
 
-Fully-owned, pure-framework Java launcher (no external dependencies, no
-ads/trackers). Declares `HOME` + `LEANBACK_LAUNCHER`, so it can be trialled
-side-by-side with Projectivy and only made default after on-TV verification.
+Pure Java Android framework launcher: no runtime dependencies, ads, network, or trackers. This checkout is **not built or TV-verified in this sandbox**; see [research and verification](RESEARCH_AND_VERIFICATION.md).
 
-## Editing the home rows (the customization point)
+## One home layout
 
-In `app/src/main/java/com/ali/launcher/LauncherActivity.java`, the `ROWS`
-constant is the whole layout config:
+Ali now opens **only** the scenic Landscape home requested by the owner: a clean mountain/lake photo across the screen (or the owner's selected local picture), a quiet upper stage with clock and a quick-access panel showing Android's actual network-validation state, and compact real-app icon rails in the lower half. No fabricated streaming tiles, LG status, or TV-frame image. The bundled image is decoded off-thread; the first frame uses a gradient until it is ready.
 
-```java
-private static final Object[][] ROWS = {
-        {"Ali",    new String[]{"com.duckduckgo.mobile.android", "org.smarttube.stable"}},
-        {"Movies", new String[]{"org.smarttube.stable"}},
-        {"Apps",   new String[]{"com.termux", "com.swordfish.lemuroid"}},
-};
-```
+- Quick Launch uses real favorites, recent launches, and the editable `ROWS` package list in `LauncherActivity.java`. All Apps shows a compact preview; the top action opens the full searchable drawer. User-created categories appear as further rails below when populated. Row visibility/order changes affect Quick Launch.
+- D-pad focus has explicit horizontal/vertical neighbors in the compact rails, a layered focus ring, lift and an optional subdued color wash. Keyboard typing on Home or on the focused drawer grid filters apps; Search opens the drawer and Menu opens Settings. The drawer retains its query across a catalog refresh and debounces filtering so rapid typing does not rebuild the grid on every keypress. Mouse hover focuses an item, left click opens it, and right click/long OK opens its actions. Animations and smooth scrolling respect Ali's Motion setting.
+- App actions: Open, Favorite, Rename shortcut, Hide, Android App Info. Settings: local picture, brightness, adaptive accent, animation on/off and speed, focus outline, clock style, row/category editing, app visibility, and Android TV/Wi-Fi/Apps/Developer shortcuts. Back returns Home. No fake Watch Next or parental-control claim.
+- App discovery runs asynchronously; up to 64 previously discovered real app labels/components are cached for the first frame and refreshed. Icons load lazily. A stale cached app can briefly appear until the scan finishes; launch failure is reported honestly.
 
-Add/remove rows or package names there, rebuild, reinstall. `All Apps` is
-auto-discovered (leanback launchers first, then regular launchers), plus a
-Settings row. Tiles are D-pad/mouse focusable with a pink focus ring and spring scale
-animation; Back stays on Home (or closes overlays). Long-press a tile to
-toggle it in **Favorites**. The first Settings tile (**Ali Settings**)
-opens in-app settings: animations on/off, All Apps row visibility,
-app drawer, clear favorites, reset. The **All Apps** drawer is a grid
-whose column count adapts to screen width. App discovery and banner/icon
-artwork load off the UI thread into a bounded cache (fast first frame);
-the header shows focused-app artwork + large clock/date.
+## Build and install (owner PC)
 
-## Build (JDK 17 + Android SDK platform 34 / build-tools 34)
-
-**Gradle-free (verified 2026-12-13 on the JMSC200A):** the app has zero
-dependencies, so `build-apk.ps1` builds it directly with
-aapt2 + javac + d8 + zipalign + apksigner — no Gradle/AGP download needed:
+Requires JDK 17, Android SDK platform 34 / build-tools 34.0.0, PowerShell, and ADB:
 
 ```powershell
+cd jio-device/ali-launcher
 ./build-apk.ps1 -JdkRoot <jdk-17> -SdkRoot <android-sdk>
-# -> AliLauncher-debug.apk (local debug key, build-manual/ intermediates)
+# AliLauncher-debug.apk
 ```
 
-Or with Gradle: no wrapper is committed (binary). Generate one with a
-local Gradle 8.x once:
+**Check signing compatibility before updating the installed Ali APK.** This script uses a local debug key; `adb install -r` fails if the installed APK was signed with another key. Do not uninstall the existing launcher without considering loss of local preferences.
 
 ```sh
-gradle wrapper --gradle-version 8.7   # one-time, produces gradlew + wrapper jar
-./gradlew assembleDebug               # -> app/build/outputs/apk/debug/app-debug.apk
-```
-
-`compileSdk/targetSdk 34`, `minSdk 26` (the JMSC200A runs Android 11/API 30,
-armeabi-v7a — the APK is Java-only, no native code).
-
-## Install + trial on the STB (ADB already unlocked/persistent)
-
-```sh
-adb connect 192.168.1.250:5555
 adb install -r AliLauncher-debug.apk
-adb shell am start -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -n com.ali.launcher/.LauncherActivity
-```
-
-> **HOME chooser caveat:** installing a second HOME app clears the
-> preferred HOME, so the HOME key shows a chooser until a default is
-> pinned. On Android 11 (`cmd role` holder commands do not exist yet) pin
-> explicitly with the `set-home-activity` command below — either keep
-> Projectivy during the trial, or switch to Ali when ready.
-
-Verify rows/focus with the remote + mouse first. Only then switch the
-default HOME (Android 11):
-
-```sh
-# Make Ali the default HOME (only after on-TV verification):
-adb shell cmd package set-home-activity com.ali.launcher/.LauncherActivity
-# Verify:
+adb shell am start -n com.ali.launcher/.LauncherActivity
 adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME
-# Rollback to Projectivy:
+# Projectivy rollback if necessary:
 adb shell cmd package set-home-activity com.spocky.projengmenu/.ui.home.MainActivity
 ```
 
-## Status (verified 2026-12-13 on the real JMSC200A)
+The minimum API is 26; the Jio box runs Android 11. See the [real-TV verification checklist](RESEARCH_AND_VERIFICATION.md) for before/after screenshots, D-pad/mouse/keyboard checks, and timing. The bundled wallpaper is an asset, **not** a screenshot of Ali running on the TV.
 
-- v1: built (16.8 KB), installed side-by-side, rows/focus/tile-launch
-  proven by screenshot; Projectivy re-pinned afterwards.
-- Owner then set Ali as default HOME (`set-home-activity
-  com.ali.launcher/.LauncherActivity`, resolve `isDefault=true`).
-- v2 (this branch, merged to main): hero artwork header (focused app
-  banner/icon + name), large clock + date, async discovery/artwork with
-  bounded LruCache, banner artwork on tiles, spring focus scale,
-  adaptive-column All Apps drawer, in-app **Ali Settings** (animations,
-  All Apps row visibility, favorites, reset), long-press favorites.
-  Built 25 KB, apksigner verified; installed on the TV (`-r` update over
-  v2's own keystore — note: a fresh checkout uses a new local debug
-  keystore, so the first install there needs one uninstall).
-  Cold start `am start -W` TotalTime ≈ 412–447 ms (force-stop starts).
-  On-TV screenshots verified: home hero/rows, row navigation + tile
-  launch (SmartTube, Termux), Ali Settings overlay, All Apps drawer grid.
-  Known small flaws left for the owner's UI upgrade pass: hero art box
-  empty until first focus, drawer row-2 labels below fold scroll,
-  chunky Close tiles in overlay headers.
+## Owner-PC verification addendum (2026-12-13, real JMSC200A)
+
+Superseding the sandbox note above: this Arena build was built on the
+owner PC with `build-apk.ps1` (JDK 17 + SDK 34), installed on the real
+TV, and set as default HOME. Cold start (`am start -W` after
+force-stop): **325 ms**. On-TV screenshots verified by the owner side:
+scenic home with quick-access panel + Quick Launch/All Apps rails,
+searchable drawer grid, and the "Make it yours" settings panel
+(motion, wallpaper, brightness, adaptive accent). This build is the
+merged mainline (Arena branch `arena/25c0259a-pdx-device` merged over
+the interim v2; launcher files taken from Arena). Its debug keystore
+is the owner-held signer for updates (`-KeystorePath`); a different
+keystore requires a one-time uninstall.
