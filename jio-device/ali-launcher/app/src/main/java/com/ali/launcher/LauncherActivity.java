@@ -26,6 +26,7 @@ import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.util.Log;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -62,6 +63,9 @@ import java.util.function.Consumer;
 
 /** Pure framework, remote-first home. Edit ROWS to change curated rows. */
 public class LauncherActivity extends Activity {
+    private static final String TAG = "AliLauncher";
+    private boolean firstDrawLogged;
+    private boolean safeMode;
     private static final Object[][] ROWS = {
             {"Ali", new String[]{"com.duckduckgo.mobile.android", "org.smarttube.stable"}},
             {"Movies", new String[]{"org.smarttube.stable"}},
@@ -172,14 +176,42 @@ public class LauncherActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("ali_ui", MODE_PRIVATE);
-        root = new FrameLayout(this); root.setBackground(new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR, SCENES[scene()])); setContentView(root);
-        readCatalogCache();
-        showHome(); // cached labels render at once; PackageManager discovery never blocks onCreate
-        ui.post(tick);
-        loadBundledLandscape();
-        discoverAsync();
-        loadWallpaper();
+        safeMode = getIntent() != null && getIntent().getBooleanExtra("ali_safe_mode", false);
+        root = new FrameLayout(this) {
+            @Override protected void dispatchDraw(Canvas canvas) {
+                super.dispatchDraw(canvas);
+                if (!firstDrawLogged) {
+                    firstDrawLogged = true;
+                    Log.i(TAG, "first draw: " + getWidth() + "x" + getHeight()
+                            + " safe=" + safeMode + " children=" + getChildCount());
+                }
+            }
+        };
+        root.setBackgroundColor(0xFF14263C);
+        setContentView(root);
+        TextView boot = text(safeMode ? "ALI  /  SAFE HOME" : "ALI  /  LOADING HOME", 30, WHITE);
+        boot.setGravity(Gravity.CENTER);
+        root.addView(boot, new FrameLayout.LayoutParams(-1, -1));
+        Log.i(TAG, "onCreate: safe=" + safeMode + ", fallback attached");
+        if (safeMode) {
+            // Diagnostic escape hatch: --ez ali_safe_mode true. No bitmap, overlay or app scan.
+            boot.setOnClickListener(v -> openShortcut("Android TV Settings", new Intent(Settings.ACTION_SETTINGS)));
+            boot.setFocusable(true); boot.requestFocus();
+            return;
+        }
+        // Show a known-good framework-only frame before composing backdrop/rails.
+        // This separates a window/surface failure from a problem in the rich home tree.
+        ui.postDelayed(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            readCatalogCache();
+            showHome();
+            Log.i(TAG, "home composed: " + root.getWidth() + "x" + root.getHeight()
+                    + " children=" + root.getChildCount());
+            ui.post(tick);
+            loadBundledLandscape();
+            discoverAsync();
+            loadWallpaper();
+        }, 120);
     }
     @Override protected void onDestroy() {
         generation++; artGeneration++; ui.removeCallbacks(tick); loader.shutdownNow(); super.onDestroy();
@@ -191,6 +223,7 @@ public class LauncherActivity extends Activity {
         else discoverAsync();
     }
     @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (safeMode) return super.onKeyDown(keyCode, event);
         if ("drawer".equals(page) && drawerSearch != null && root.findFocus() != drawerSearch) {
             int typed = event.getUnicodeChar();
             if (event.getRepeatCount() == 0 && Character.isLetterOrDigit(typed)) {

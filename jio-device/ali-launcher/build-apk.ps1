@@ -9,7 +9,9 @@
 #>
 param(
   [string]$JdkRoot = $env:JAVA_HOME,
-  [string]$SdkRoot = $(if ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { "$env:USERPROFILE\Downloads\android-build\sdk" })
+  [string]$SdkRoot = $(if ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { "$env:USERPROFILE\Downloads\android-build\sdk" }),
+  # Optional owner-held debug keystore from the already-installed build.
+  [string]$KeystorePath = ''
 )
 # 'Continue': native tools write progress to stderr (fatal-looking under
 # 'Stop'); every step below checks $LASTEXITCODE explicitly instead.
@@ -69,7 +71,8 @@ if ($LASTEXITCODE) { throw 'packaging classes.dex failed' }
 Write-Host '== zipalign + sign (local debug key) =='
 & "$bt\zipalign.exe" -f 4 "$build\app-packaged.apk" "$build\app-aligned.apk"
 if ($LASTEXITCODE) { throw 'zipalign failed' }
-$ks = "$build\debug.keystore"
+$ks = if ($KeystorePath) { (Resolve-Path -LiteralPath $KeystorePath -ErrorAction Stop).Path } else { "$build\debug.keystore" }
+if ($KeystorePath -and -not (Test-Path -LiteralPath $ks)) { throw 'Owner keystore not found; refusing to generate a different signer.' }
 if (-not (Test-Path $ks)) {
   & "$JdkRoot\bin\keytool.exe" -genkeypair -keystore $ks -alias androiddebugkey `
     -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 `

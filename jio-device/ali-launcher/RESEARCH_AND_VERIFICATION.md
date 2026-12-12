@@ -44,3 +44,29 @@ The supplied TV-in-a-room image is a **visual reference**, not an app wallpaper:
 ### Keyboard, mouse and animation acceptance
 
 The intended compact-rail navigation uses explicit neighbor IDs for LEFT/RIGHT/UP/DOWN; focus animation uses interruptible scale/elevation and a two-stroke halo. Mouse hover requests native focus, left click launches, and right click or long OK opens actual app actions. Search/Menu keyboard keys and typing on Home route to real drawer/settings pages. When Motion is OFF, focus and rail scrolling are immediate rather than animated. These behaviors are **source-level only until the Jio box is tested**. Test with `adb shell input keyevent 22`, `20`, `23`, `82`, `84`, and a keyboard/mouse in person; collect screencaps of the focused first and second row, mouse hover, quick panel and drawer.
+
+## Black-screen acceptance incident (owner PC, 2026-12-12)
+
+Session 2 installed the earlier UI candidate after an `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, saw a black TV screencap while the Ali activity/process remained resumed, then restored v2 from `main` and confirmed a working TV screenshot. This is **not** a proven root cause; absent a full main-thread trace/render log, the suspected path is first-frame heavy composition or hardware bitmap/overlay rendering. The new candidate first draws a plain framework text/background fallback, then composes the rich screen after 120 ms. It also has an intent-only safe-mode render that skips all bitmap, app scanning and overlay work; `AliLauncher` logs the first `dispatchDraw` size and composition state. This is a diagnostic/recovery change, **not proof the black screen is fixed**. Do not merge until normal-mode screenshots from the box show content.
+
+Owner PC acceptance with its existing v2 signing key, kept outside the repo:
+
+```powershell
+./build-apk.ps1 -JdkRoot <jdk17> -SdkRoot <sdk34> -KeystorePath <owner-held-v2-debug.keystore>
+adb connect 192.168.1.250:5555
+adb install -r ./AliLauncher-debug.apk   # must report Success; do not uninstall v2
+adb shell am force-stop com.ali.launcher
+adb shell am start -n com.ali.launcher/.LauncherActivity --ez ali_safe_mode true
+adb shell screencap -p /sdcard/ali-safe.png
+adb pull /sdcard/ali-safe.png
+adb shell am force-stop com.ali.launcher
+adb shell am start -n com.ali.launcher/.LauncherActivity
+adb shell screencap -p /sdcard/ali-normal.png
+adb pull /sdcard/ali-normal.png
+adb logcat -d -s AliLauncher:I AndroidRuntime:E OpenGLRenderer:E Choreographer:W
+adb shell dumpsys gfxinfo com.ali.launcher
+```
+
+If safe mode is visible but normal mode black, gather a main-thread stack / UI hierarchy and isolate wallpaper versus rail layers. If safe mode is also black, investigate the activity/window/surface/display path rather than guessing at bitmap optimization. Keep v2 backup available and restore it if needed; **never bypass a signing mismatch by uninstalling without the owner's informed approval**. CI debug APKs use ephemeral signing and are not update candidates for the TV.
+
+Persistent signing: retain the owner PC's v2 debug keystore outside Git and use `-KeystorePath` for every owner-PC update. For eventual releases, use a separate owner-held release keystore injected into CI as encrypted secret/file with password environment variables, never in source/chat or a downloadable artifact; migrate only with a deliberate signed transition plan, since Android cannot update across signing identities. CI's generated debug key must never be treated as a stable TV signer.
