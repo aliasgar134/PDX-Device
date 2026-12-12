@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import java.io.InputStream;
 import android.content.SharedPreferences;
@@ -35,6 +36,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import org.json.JSONArray;
+import org.json.JSONObject;
 import org.json.JSONException;
 
 import java.text.SimpleDateFormat;
@@ -84,9 +86,16 @@ public class LauncherActivity extends Activity {
     private Bitmap wallpaperBitmap;
     private int wallpaperAccent = ACCENT;
     private View wallpaperShade;
+    private View ambientWash;
+    private final Map<String, Integer> appColors = new HashMap<>();
     private ImageView wallpaperView;
     private String page = "home";
     private int generation;
+    private int artGeneration;
+    private boolean initialResumePending = true;
+    private boolean catalogCached;
+    private boolean scanComplete;
+    private boolean scanFailed;
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (clock != null) clock.setText(new SimpleDateFormat(
@@ -135,26 +144,64 @@ public class LauncherActivity extends Activity {
         prefs = getSharedPreferences("ali_ui", MODE_PRIVATE);
         root = new FrameLayout(this); root.setBackground(new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR, SCENES[scene()])); setContentView(root);
-        showHome(); // first frame has clock, hero and controls; discovery never blocks onCreate
+        readCatalogCache();
+        showHome(); // cached labels render at once; PackageManager discovery never blocks onCreate
         ui.post(tick);
         discoverAsync();
         loadWallpaper();
     }
     @Override protected void onDestroy() {
-        generation++; ui.removeCallbacks(tick); loader.shutdownNow(); super.onDestroy();
+        generation++; artGeneration++; ui.removeCallbacks(tick); loader.shutdownNow(); super.onDestroy();
     }
-    @Override protected void onResume() { super.onResume(); if (!apps.isEmpty()) discoverAsync(); }
+    @Override protected void onResume() {
+        super.onResume();
+        if (initialResumePending) initialResumePending = false;
+        else discoverAsync();
+    }
     @Override public void onBackPressed() {
         if ("settings".equals(page)) closeSettings();
         else if ("visibility".equals(page) || "category".equals(page)) showSettings();
         else if (!"home".equals(page)) showHome();
     }
 
+    private void readCatalogCache() {
+        try {
+            JSONArray stored = new JSONArray(prefs.getString("catalog_cache", "[]"));
+            for (int i = 0; i < Math.min(stored.length(), 64); i++) {
+                JSONObject item = stored.getJSONObject(i);
+                String pkg = item.getString("pkg"), activity = item.getString("activity");
+                if (!pkg.isEmpty() && !activity.isEmpty())
+                    apps.put(pkg, new App(pkg, item.getString("label"), new ComponentName(pkg, activity)));
+            }
+            catalogCached = !apps.isEmpty();
+        } catch (JSONException ignored) { apps.clear(); }
+    }
+    private void saveCatalogCache() {
+        JSONArray stored = new JSONArray(); int count = 0;
+        for (App app : apps.values()) {
+            if (count++ == 64) break;
+            JSONObject item = new JSONObject();
+            try {
+                item.put("pkg", app.pkg); item.put("label", app.label);
+                item.put("activity", app.component.getClassName()); stored.put(item);
+            } catch (JSONException ignored) { }
+        }
+        prefs.edit().putString("catalog_cache", stored.toString()).apply();
+    }
+    private boolean catalogChanged(Map<String, App> found) {
+        if (apps.size() != found.size()) return true;
+        for (Map.Entry<String, App> item : found.entrySet()) {
+            App old = apps.get(item.getKey()); App now = item.getValue();
+            if (old == null || !old.label.equals(now.label) || !old.component.equals(now.component)) return true;
+        }
+        return false;
+    }
     private void discoverAsync() {
         final int request = ++generation;
         loader.execute(() -> {
             PackageManager pm = getPackageManager();
             Map<String, App> found = new LinkedHashMap<>();
+            try {
             for (String category : new String[]{Intent.CATEGORY_LEANBACK_LAUNCHER, Intent.CATEGORY_LAUNCHER}) {
                 Intent intent = new Intent(Intent.ACTION_MAIN).addCategory(category);
                 for (ResolveInfo ri : pm.queryIntentActivities(intent, 0)) {
@@ -166,11 +213,30 @@ public class LauncherActivity extends Activity {
                             new ComponentName(pkg, ri.activityInfo.name)));
                 }
             }
+            } catch (RuntimeException error) {
+                ui.post(() -> {
+                    if (isDestroyed() || request != generation) return;
+                    scanFailed = true;
+                    Toast.makeText(this, "App scan failed. Showing saved apps; retry on return.",
+                            Toast.LENGTH_LONG).show();
+                    if (apps.isEmpty() && "home".equals(page)) showHome();
+                });
+                return;
+            }
             ui.post(() -> {
                 if (isFinishing() || isDestroyed() || request != generation) return;
-                apps.clear(); apps.putAll(found); art.clear(); artWaiters.clear();
-                if ("home".equals(page)) showHome();
-                else if ("drawer".equals(page)) showDrawer("");
+                boolean changed = catalogChanged(found);
+                boolean wasCached = catalogCached;
+                scanComplete = true; scanFailed = false;
+                catalogCached = false;
+                if (changed) {
+                    artGeneration++; art.clear(); artWaiters.clear(); appColors.clear();
+                    apps.clear(); apps.putAll(found); saveCatalogCache();
+                }
+                if (changed || wasCached) {
+                    if ("home".equals(page)) showHome();
+                    else if ("drawer".equals(page)) showDrawer("");
+                }
             });
         });
     }
@@ -181,6 +247,8 @@ public class LauncherActivity extends Activity {
         wallpaperView.setScaleType(ImageView.ScaleType.CENTER_CROP);
         if (wallpaperBitmap != null && !wallpaperBitmap.isRecycled()) wallpaperView.setImageBitmap(wallpaperBitmap);
         root.addView(wallpaperView, new FrameLayout.LayoutParams(-1, -1));
+        ambientWash = new View(this); ambientWash.setAlpha(0f);
+        root.addView(ambientWash, new FrameLayout.LayoutParams(-1, -1));
         wallpaperShade = new View(this);
         applyWallpaperShade();
         root.addView(wallpaperShade, new FrameLayout.LayoutParams(-1, -1));
@@ -291,7 +359,9 @@ public class LauncherActivity extends Activity {
         heroCopy.addView(heroDetail);
         hero.addView(heroCopy, new FrameLayout.LayoutParams(-1, -1));
         if (apps.isEmpty()) {
-            body.addView(text("Loading your apps…", 20, MUTED));
+            body.addView(text(scanFailed ? "App scan failed. Return Home to retry."
+                    : scanComplete ? "No launchable apps found. Check Android app settings."
+                    : "Loading your apps…", 20, MUTED));
         } else {
             List<App> favorites = selected("favorites");
             if (!favorites.isEmpty()) addRow(body, "★  Favorites", favorites);
@@ -362,8 +432,8 @@ public class LauncherActivity extends Activity {
         LinearLayout.LayoutParams heroLp = new LinearLayout.LayoutParams(dp(heroWidth), -1);
         heroLp.rightMargin = dp(12); deck.addView(hero, heroLp);
         heroArt = new ImageView(this); heroArt.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        FrameLayout.LayoutParams artLp = new FrameLayout.LayoutParams(dp(144), dp(144), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        artLp.topMargin = dp(28); hero.addView(heroArt, artLp);
+        FrameLayout.LayoutParams artLp = new FrameLayout.LayoutParams(dp(132), dp(132), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        artLp.topMargin = dp(24); hero.addView(heroArt, artLp);
         View shade = new View(this);
         shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0x00102235, 0x99102235, 0xE6102235}));
@@ -401,10 +471,12 @@ public class LauncherActivity extends Activity {
         dock.addView(deckDock("WI-FI", () -> openShortcut("Wi-Fi", new Intent(Settings.ACTION_WIFI_SETTINGS))));
         dock.addView(deckDock("ANDROID TV", () -> openShortcut("TV Settings", new Intent(Settings.ACTION_SETTINGS))));
         dock.addView(deckDock("PERSONALIZE", this::showSettings));
-        focusStatus = text("Your apps, your space. No ads.", 17, MUTED);
+        focusStatus = text(catalogCached ? "Checking installed apps…" : "Your apps, your space. No ads.", 17, MUTED);
         LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(-1, dp(32));
         statusLp.topMargin = dp(12); body.addView(focusStatus, statusLp);
-        if (order.isEmpty()) body.addView(text("Finding installed apps…", 18, MUTED));
+        if (order.isEmpty()) body.addView(text(scanFailed ? "App scan failed. Return Home to retry."
+                : scanComplete ? "No launchable apps found. Check Android app settings."
+                : "Finding installed apps…", 18, MUTED));
         else hero.post(hero::requestFocus);
     }
     private View deckEmpty() {
@@ -428,8 +500,8 @@ public class LauncherActivity extends Activity {
         FrameLayout tile = new FrameLayout(this); tile.setBackground(shape(0xDD253849, 20, 0));
         tile.setFocusable(true); tile.setClickable(true); tile.setTag(app.pkg);
         ImageView image = new ImageView(this); image.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(dp(78), dp(78), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        iconLp.topMargin = dp(12); tile.addView(image, iconLp);
+        FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(dp(64), dp(64), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        iconLp.topMargin = dp(8); tile.addView(image, iconLp);
         requestIcon(app, d -> { if (image.getParent() != null) image.setImageDrawable(d); });
         TextView label = text(displayName(app), 16, WHITE); label.setGravity(Gravity.CENTER);
         label.setMaxLines(2); pad(label, 8, 0, 8, 8);
@@ -512,7 +584,7 @@ public class LauncherActivity extends Activity {
         List<Consumer<Drawable>> waiting = artWaiters.get(key);
         if (waiting != null) { waiting.add(callback); return; }
         waiting = new ArrayList<>(); waiting.add(callback); artWaiters.put(key, waiting);
-        final int request = generation;
+        final int request = artGeneration;
         loader.execute(() -> {
             Drawable d = null;
             PackageManager pm = getPackageManager();
@@ -522,15 +594,39 @@ public class LauncherActivity extends Activity {
             }
             if (d == null) try { d = pm.getApplicationIcon(app.pkg); } catch (Exception ignored) { }
             final Drawable result = d;
+            final int color = sampleIconColor(d);
             ui.post(() -> {
-                if (request != generation || isDestroyed()) return;
+                if (request != artGeneration || isDestroyed()) return;
                 // Limit retained artwork on small-memory boxes. Visible views retain their own drawable.
                 if (art.size() >= 24) art.remove(art.keySet().iterator().next());
                 art.put(key, result);
+                appColors.put(app.pkg, color);
+                if (app.pkg.equals(lastFocusedPkg) && "home".equals(page)) tintAmbient(color);
                 List<Consumer<Drawable>> callbacks = artWaiters.remove(key);
                 if (callbacks != null) for (Consumer<Drawable> consumer : callbacks) consumer.accept(result);
             });
         });
+    }
+    private int sampleIconColor(Drawable drawable) {
+        if (drawable == null) return ACCENT;
+        Bitmap tiny = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888);
+        try {
+            drawable.setBounds(0, 0, 8, 8); drawable.draw(new Canvas(tiny));
+            return sampleAccent(tiny);
+        } catch (RuntimeException ignored) { return ACCENT; }
+        finally { tiny.recycle(); }
+    }
+    private void tintAmbient(int color) {
+        if (ambientWash == null || !prefs.getBoolean("adaptive", true)) return;
+        int glow = Color.argb(65, Color.red(color), Color.green(color), Color.blue(color));
+        GradientDrawable radial = new GradientDrawable();
+        radial.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+        radial.setGradientRadius(dp(440)); radial.setGradientCenter(.35f, .45f);
+        radial.setColors(new int[]{glow, 0x00000000});
+        ambientWash.setBackground(radial);
+        ambientWash.animate().cancel();
+        if (motion()) ambientWash.animate().alpha(1f).setDuration(180).start();
+        else ambientWash.setAlpha(1f);
     }
     private LayerDrawable focusHalo() {
         // Two inset strokes read as a soft halo at TV distance without bitmap blur.
@@ -557,6 +653,7 @@ public class LauncherActivity extends Activity {
             if (yes && app != null && "home".equals(page)) {
                 focusedTile = v;
                 lastFocusedPkg = app.pkg;
+                if (appColors.containsKey(app.pkg)) tintAmbient(appColors.get(app.pkg));
                 if (prefs.getBoolean("deck_layout", true)) {
                     if (focusStatus != null)
                         focusStatus.setText(displayName(app) + "  ·  OK to open  ·  Hold OK for app actions");
