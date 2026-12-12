@@ -32,6 +32,7 @@ import urllib.request
 import uuid
 
 CONFIG_PATH = "/sdcard/pdx_device.json"
+CONFIG_HOME = os.path.expanduser("~/.pdx_device.json")
 UUID_PATH = "/sdcard/pdx/device_uuid"
 AGENT_VERSION = "jio-termux-0.2-b"
 DEFAULT_BACKEND = "https://perjarvis.vercel.app"
@@ -103,25 +104,40 @@ def getprop(name):
 # ── config / identity ────────────────────────────────────────────────────────
 
 def load_config():
-    if not os.path.exists(CONFIG_PATH):
-        return {}
-    try:
-        with open(CONFIG_PATH) as fh:
-            return json.load(fh)
-    except Exception:
-        return {}
+    # Prefer Termux-private home (token off shared storage); fall back to
+    # the legacy /sdcard location for pre-migration installs.
+    for path in (CONFIG_HOME, CONFIG_PATH):
+        if os.path.exists(path):
+            try:
+                with open(path) as fh:
+                    return json.load(fh)
+            except Exception:
+                continue
+    return {}
 
 
 def save_config(cfg):
-    parent = os.path.dirname(CONFIG_PATH)
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    with open(CONFIG_PATH, "w") as fh:
-        json.dump(cfg, fh, indent=2)
+    # Write to private home first; fall back to shared storage only if home
+    # is unavailable. Never store the token in the repo or print it.
+    target = CONFIG_HOME
     try:
-        os.chmod(CONFIG_PATH, 0o600)
+        parent = os.path.dirname(target)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(target, "w") as fh:
+            json.dump(cfg, fh, indent=2)
+        os.chmod(target, 0o600)
     except OSError:
-        pass  # shared-storage filesystems may not enforce modes
+        target = CONFIG_PATH
+        parent = os.path.dirname(target)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(target, "w") as fh:
+            json.dump(cfg, fh, indent=2)
+        try:
+            os.chmod(target, 0o600)
+        except OSError:
+            pass
 
 
 def ensure_uuid():
@@ -224,7 +240,7 @@ def cmd_enroll(code, backend_url):
         "protocol": "B",
     })
     save_config(cfg)
-    print("enrolled OK. deviceId=%s (token stored in %s)" % (enrolled_id, CONFIG_PATH))
+    print("enrolled OK. deviceId=%s (token stored in private config, mode 600 where supported)" % enrolled_id)
     print("next: python3 heartbeat.py")
     return 0
 
