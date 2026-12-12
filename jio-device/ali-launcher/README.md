@@ -6,8 +6,8 @@ Pure Java Android framework launcher; no runtime dependencies, ads, network or t
 
 - Focus-driven hero with app title, app banner (or icon fallback), gradient and short crossfade; 16:9 cards with artwork, labels, focus outline and inexpensive property-animation lift.
 - Curated editable `ROWS` constant near the top of `LauncherActivity.java`; Favorites (hold OK on an app) and Recently opened rows from actual local launches. Settings can hide and reorder curated rows at runtime.
-- Separate All Apps 5-column searchable drawer; Settings → Manage hidden apps. Hidden apps remain installed. Search supports keyboard input; D-pad/Enter and mouse activate native focusable tiles.
-- Built-in gradient scene selection, motion on/off, speed, outline, 12/24-hour clock, row visibility/order and reset from Ali's own Settings screen. Android TV, Wi-Fi, Apps and Developer shortcuts remain one click away. Back returns to Home.
+- Separate adaptive-column searchable All Apps drawer; Settings → Manage hidden apps. Hidden apps remain installed. Search supports keyboard input; D-pad/Enter and mouse activate native focusable tiles.
+- Pinned top chrome with clock, Wi-Fi, apps and settings actions; rail focus scrolls towards a stable left pivot. Settings opens as a dimmed side panel over Home, with built-in gradient scene selection, motion on/off, speed, outline, 12/24-hour clock, row visibility/order and reset. Android TV, Wi-Fi, Apps and Developer shortcuts remain one click away. Back returns to Home.
 - Discovery is dispatched after the first home layout to a single worker. Banner/icon loading is lazy. No video wallpaper, bitmap blur or network weather.
 
 ## Build

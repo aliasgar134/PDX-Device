@@ -67,6 +67,7 @@ public class LauncherActivity extends Activity {
     private TextView heroTitle, heroDetail, clock;
     private ImageView heroArt;
     private View focusedTile;
+    private FrameLayout settingsOverlay;
     private String page = "home";
     private int generation;
     private final Runnable tick = new Runnable() {
@@ -115,7 +116,11 @@ public class LauncherActivity extends Activity {
         generation++; ui.removeCallbacks(tick); loader.shutdownNow(); super.onDestroy();
     }
     @Override protected void onResume() { super.onResume(); if (!apps.isEmpty()) discoverAsync(); }
-    @Override public void onBackPressed() { if (!"home".equals(page)) showHome(); }
+    @Override public void onBackPressed() {
+        if ("settings".equals(page)) closeSettings();
+        else if ("visibility".equals(page)) showSettings();
+        else if (!"home".equals(page)) showHome();
+    }
 
     private void discoverAsync() {
         final int request = ++generation;
@@ -141,22 +146,27 @@ public class LauncherActivity extends Activity {
             });
         });
     }
-    private void openPage(String next) { page = next; root.removeAllViews(); focusedTile = null; }
+    private void openPage(String next) {
+        page = next; root.removeAllViews(); settingsOverlay = null; focusedTile = null;
+    }
     private ScrollView scroll(LinearLayout content) {
         ScrollView s = new ScrollView(this); s.setFillViewport(true); s.setVerticalScrollBarEnabled(false);
         s.setClipToPadding(false); s.setClipChildren(false); s.addView(content); return s;
     }
     private void showHome() {
         openPage("home");
-        LinearLayout body = column(); body.setClipChildren(false); pad(body, 56, 24, 56, 64);
+        LinearLayout body = column(); body.setClipChildren(false); pad(body, 56, 0, 56, 64);
         LinearLayout top = new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL);
         TextView brand = text("ALI  /  HOME", 19, ACCENT); brand.setLetterSpacing(.17f);
         top.addView(brand, new LinearLayout.LayoutParams(0, dp(48), 1));
         top.addView(action("ALL APPS  ›", () -> showDrawer("")));
         top.addView(action("SETTINGS  ⚙", this::showSettings));
+        top.addView(action("WI-FI  ◉", () -> openShortcut("Wi-Fi", new Intent(Settings.ACTION_WIFI_SETTINGS))));
         clock = text("", 28, WHITE); clock.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         if (prefs.getBoolean("clock", true)) top.addView(clock, new LinearLayout.LayoutParams(dp(290), dp(48)));
-        body.addView(top);
+        pad(top, 56, 12, 56, 12);
+        top.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xFF0B1A29, 0xF00B1A29}));
         hero = new FrameLayout(this); hero.setBackground(new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR, SCENES[scene()])); hero.setClipToOutline(true);
         LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-1, dp(230)); hp.topMargin = dp(20); hp.bottomMargin = dp(20);
@@ -190,7 +200,11 @@ public class LauncherActivity extends Activity {
                 }
             }
         }
-        root.addView(scroll(body));
+        ScrollView homeScroll = scroll(body);
+        FrameLayout.LayoutParams contentLp = new FrameLayout.LayoutParams(-1, -1);
+        contentLp.topMargin = dp(72);
+        root.addView(homeScroll, contentLp);
+        root.addView(top, new FrameLayout.LayoutParams(-1, dp(72), Gravity.TOP));
         // No focus until app list arrives: top navigation remains immediately usable.
         if (focusedTile == null) top.post(() -> { if (top.getChildCount() > 1) top.getChildAt(1).requestFocus(); });
     }
@@ -208,7 +222,19 @@ public class LauncherActivity extends Activity {
         HorizontalScrollView h = new HorizontalScrollView(this); h.setHorizontalScrollBarEnabled(false);
         h.setSmoothScrollingEnabled(true); h.setClipChildren(false); h.setClipToPadding(false);
         LinearLayout strip = new LinearLayout(this); strip.setClipChildren(false); pad(strip, 10, 14, 22, 18);
-        for (App app : entries) strip.addView(card(app, false));
+        for (App app : entries) {
+            View tile = card(app, false);
+            View.OnFocusChangeListener original = tile.getOnFocusChangeListener();
+            tile.setOnFocusChangeListener((view, selected) -> {
+                original.onFocusChange(view, selected);
+                if (selected) {
+                    // Keep the active card near a stable left pivot rather than the far edge.
+                    int target = Math.max(0, view.getLeft() - dp(56));
+                    if (motion()) h.smoothScrollTo(target, 0); else h.scrollTo(target, 0);
+                }
+            });
+            strip.addView(tile);
+        }
         h.addView(strip); body.addView(h);
     }
     private View card(App app, boolean compact) {
@@ -268,8 +294,10 @@ public class LauncherActivity extends Activity {
     private void focus(View tile, App app) {
         tile.setOnFocusChangeListener((v, yes) -> {
             v.animate().cancel();
-            v.setBackground(shape(yes ? 0xFF28475D : PANEL, 18,
-                    yes ? (prefs.getBoolean("outline", true) ? ACCENT : 0) : 0));
+            v.setBackground(shape(yes ? 0xFF28475D : PANEL, 18, 0));
+            // Foreground sits above the banner and scrim; a background border is obscured by artwork.
+            v.setForeground(yes ? shape(0x00000000, 16,
+                    prefs.getBoolean("outline", true) ? ACCENT : 0) : null);
             v.setElevation(yes ? dp(14) : 0);
             if (motion()) v.animate().scaleX(yes ? 1.055f : 1f).scaleY(yes ? 1.055f : 1f)
                     .setDuration(yes ? speed() : speed() * 2 / 3).setInterpolator(yes ? new OvershootInterpolator(.6f) : new DecelerateInterpolator()).start();
@@ -351,10 +379,21 @@ public class LauncherActivity extends Activity {
         populate.run();
         if (grid.getChildCount() > 0) grid.post(() -> grid.getChildAt(0).requestFocus());
     }
+    private void closeSettings() {
+        if (settingsOverlay != null) root.removeView(settingsOverlay);
+        settingsOverlay = null; page = "home";
+        if (focusedTile != null && focusedTile.getParent() != null) focusedTile.requestFocus();
+        else showHome();
+    }
     private void showSettings() {
-        openPage("settings");
-        LinearLayout body = column(); pad(body, 56, 28, 56, 50);
-        body.addView(action("‹  HOME", this::showHome));
+        if (!"home".equals(page) && !"settings".equals(page)) showHome();
+        if (settingsOverlay != null) root.removeView(settingsOverlay);
+        page = "settings";
+        settingsOverlay = new FrameLayout(this);
+        settingsOverlay.setBackgroundColor(0xB5000000);
+        settingsOverlay.setOnClickListener(v -> closeSettings());
+        LinearLayout body = column(); pad(body, 32, 24, 32, 48);
+        View back = action("‹  HOME", this::closeSettings); body.addView(back);
         body.addView(text("Make it yours", 38, WHITE));
         body.addView(text("Ali Launcher  /  personal controls", 17, MUTED));
         section(body, "APPEARANCE");
@@ -398,7 +437,14 @@ public class LauncherActivity extends Activity {
                 .setNegativeButton("Cancel", null).setPositiveButton("Reset", (d, which) -> {
                     prefs.edit().clear().apply(); showSettings();
                 }).show()));
-        root.addView(scroll(body));
+        ScrollView settingsScroll = scroll(body);
+        settingsScroll.setBackground(shape(0xFF112638, 24, ACCENT));
+        settingsScroll.setOnClickListener(v -> { });
+        int width = Math.min(dp(620), (int) (getResources().getDisplayMetrics().widthPixels * .7f));
+        FrameLayout.LayoutParams panelLp = new FrameLayout.LayoutParams(width, -1, Gravity.END);
+        settingsOverlay.addView(settingsScroll, panelLp);
+        root.addView(settingsOverlay, new FrameLayout.LayoutParams(-1, -1));
+        back.post(back::requestFocus);
     }
     private void section(LinearLayout body, String name) {
         TextView t = text(name, 16, ACCENT); t.setLetterSpacing(.12f);
@@ -412,11 +458,12 @@ public class LauncherActivity extends Activity {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.bottomMargin = dp(8); t.setLayoutParams(lp);
         focus(t, null); t.setOnClickListener(v -> run.run()); return t;
     }
+    private void openShortcut(String label, Intent intent) {
+        try { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
+        catch (Exception e) { Toast.makeText(this, "Could not open " + label, Toast.LENGTH_SHORT).show(); }
+    }
     private void shortcut(LinearLayout body, String label, Intent intent) {
-        body.addView(option(label, "Open", () -> {
-            try { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
-            catch (Exception e) { Toast.makeText(this, "Could not open " + label, Toast.LENGTH_SHORT).show(); }
-        }));
+        body.addView(option(label, "Open", () -> openShortcut(label, intent)));
     }
     private List<Object[]> orderedRows() {
         List<Object[]> rows = new ArrayList<>(java.util.Arrays.asList(ROWS));
