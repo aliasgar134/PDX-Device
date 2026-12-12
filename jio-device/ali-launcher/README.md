@@ -19,8 +19,10 @@ private static final Object[][] ROWS = {
 
 Add/remove rows or package names there, rebuild, reinstall. `All Apps` is
 auto-discovered (leanback launchers first, then regular launchers), plus a
-Settings row. Tiles are D-pad/mouse focusable with a pink focus ring;
-Back stays on Home.
+Settings row. Tiles are D-pad/mouse focusable with a soft blue focus ring and a short,
+interruptible scale/elevation transition (220 ms in, 160 ms out). The
+wallpaper has a lightweight gradient scrim for contrast; no bitmap blur or
+animation library is used. Back stays on Home.
 
 ## Build (JDK 17 + Android SDK platform 34 / build-tools 34)
 

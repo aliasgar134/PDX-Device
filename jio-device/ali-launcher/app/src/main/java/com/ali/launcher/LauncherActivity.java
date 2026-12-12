@@ -16,6 +16,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.view.Gravity;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -102,19 +104,27 @@ public class LauncherActivity extends Activity {
         }
         wallpaper.setBackgroundColor(Color.parseColor("#14304A"));
         root.addView(wallpaper);
+        // Darken busy wallpapers so labels and focus remain legible without a bitmap blur.
+        View scrim = new View(this);
+        scrim.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xB9081428, 0xD9091529, 0xF207101F}));
+        root.addView(scrim, new FrameLayout.LayoutParams(-1, -1));
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
+        scroll.setClipChildren(false);
         scroll.setVerticalScrollBarEnabled(false);
 
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
+        content.setClipChildren(false);
         int pad = dp(48);
         content.setPadding(pad, dp(24), pad, dp(48));
 
         clockView = new TextView(this);
         clockView.setTextColor(Color.WHITE);
-        clockView.setTextSize(28);
+        clockView.setTextSize(32);
+        clockView.setLetterSpacing(0.04f);
         clockView.setGravity(Gravity.END);
         clockView.getPaint().setShadowLayer(6, 0, 2, Color.BLACK);
         LinearLayout.LayoutParams clockLp = new LinearLayout.LayoutParams(
@@ -208,24 +218,25 @@ public class LauncherActivity extends Activity {
     private GradientDrawable focusBg() {
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.RECTANGLE);
-        d.setCornerRadius(dp(24));
-        d.setColor(Color.parseColor("#33000000"));
-        d.setStroke(dp(4), Color.parseColor("#FF5C8A"));
+        d.setCornerRadius(dp(20));
+        d.setColor(0xFF263B55);
+        d.setStroke(dp(3), 0xFFB8D7FF);
         return d;
     }
 
     private GradientDrawable unfocusBg() {
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.RECTANGLE);
-        d.setCornerRadius(dp(24));
-        d.setColor(Color.TRANSPARENT);
-        d.setStroke(0, Color.TRANSPARENT);
+        d.setCornerRadius(dp(20));
+        d.setColor(0xD91B2A40);
         return d;
     }
 
     private View makeRow(String title, List<ComponentName[]> tiles, Map<String, ComponentName> apps) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.VERTICAL);
+        row.setClipChildren(false);
+        row.setClipToPadding(false);
         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rowLp.topMargin = dp(20);
@@ -234,15 +245,21 @@ public class LauncherActivity extends Activity {
         TextView header = new TextView(this);
         header.setText(title);
         header.setTextColor(Color.WHITE);
-        header.setTextSize(20);
+        header.setTextSize(22);
+        header.setLetterSpacing(0.02f);
         header.getPaint().setShadowLayer(6, 0, 2, Color.BLACK);
         row.addView(header);
 
         HorizontalScrollView hscroll = new HorizontalScrollView(this);
         hscroll.setHorizontalScrollBarEnabled(false);
+        hscroll.setClipChildren(false);
+        hscroll.setClipToPadding(false);
+        hscroll.setSmoothScrollingEnabled(true);
         LinearLayout strip = new LinearLayout(this);
         strip.setOrientation(LinearLayout.HORIZONTAL);
-        strip.setPadding(0, dp(12), 0, dp(4));
+        strip.setClipChildren(false);
+        strip.setClipToPadding(false);
+        strip.setPadding(dp(12), dp(16), dp(20), dp(16));
         for (ComponentName[] t : tiles) {
             strip.addView(makeTile(t[0], apps));
         }
@@ -257,16 +274,17 @@ public class LauncherActivity extends Activity {
         LinearLayout tile = new LinearLayout(this);
         tile.setOrientation(LinearLayout.VERTICAL);
         tile.setGravity(Gravity.CENTER_HORIZONTAL);
+        tile.setClipChildren(false);
         tile.setFocusable(true);
         tile.setClickable(true);
-        tile.setPadding(dp(16), dp(16), dp(16), dp(12));
+        tile.setPadding(dp(16), dp(16), dp(16), dp(16));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(190), ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.rightMargin = dp(16);
+        lp.rightMargin = dp(20);
         tile.setLayoutParams(lp);
         final GradientDrawable focused = focusBg();
         final GradientDrawable normal = unfocusBg();
         tile.setBackground(normal);
-        tile.setOnFocusChangeListener((v, hasFocus) -> v.setBackground(hasFocus ? focused : normal));
+        attachFocusMotion(tile, focused, normal);
 
         ImageView icon = new ImageView(this);
         icon.setLayoutParams(new LinearLayout.LayoutParams(dp(120), dp(120)));
@@ -286,7 +304,7 @@ public class LauncherActivity extends Activity {
         }
         label.setText(text);
         label.setTextColor(Color.WHITE);
-        label.setTextSize(16);
+        label.setTextSize(17);
         label.setMaxLines(2);
         label.setEllipsize(android.text.TextUtils.TruncateAt.END);
         label.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -304,6 +322,8 @@ public class LauncherActivity extends Activity {
     private View makeSettingsRow() {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.VERTICAL);
+        row.setClipChildren(false);
+        row.setClipToPadding(false);
         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rowLp.topMargin = dp(20);
@@ -312,15 +332,21 @@ public class LauncherActivity extends Activity {
         TextView header = new TextView(this);
         header.setText("Settings");
         header.setTextColor(Color.WHITE);
-        header.setTextSize(20);
+        header.setTextSize(22);
+        header.setLetterSpacing(0.02f);
         header.getPaint().setShadowLayer(6, 0, 2, Color.BLACK);
         row.addView(header);
 
         HorizontalScrollView hscroll = new HorizontalScrollView(this);
         hscroll.setHorizontalScrollBarEnabled(false);
+        hscroll.setClipChildren(false);
+        hscroll.setClipToPadding(false);
+        hscroll.setSmoothScrollingEnabled(true);
         LinearLayout strip = new LinearLayout(this);
         strip.setOrientation(LinearLayout.HORIZONTAL);
-        strip.setPadding(0, dp(12), 0, dp(4));
+        strip.setClipChildren(false);
+        strip.setClipToPadding(false);
+        strip.setPadding(dp(12), dp(16), dp(20), dp(16));
 
         strip.addView(makeIntentTile("Android TV Settings",
                 new Intent().setComponent(new ComponentName(
@@ -343,14 +369,14 @@ public class LauncherActivity extends Activity {
         tile.setGravity(Gravity.CENTER);
         tile.setFocusable(true);
         tile.setClickable(true);
-        tile.setPadding(dp(16), dp(16), dp(16), dp(12));
+        tile.setPadding(dp(16), dp(16), dp(16), dp(16));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(190), dp(190));
-        lp.rightMargin = dp(16);
+        lp.rightMargin = dp(20);
         tile.setLayoutParams(lp);
         final GradientDrawable focused = focusBg();
         final GradientDrawable normal = unfocusBg();
         tile.setBackground(normal);
-        tile.setOnFocusChangeListener((v, hasFocus) -> v.setBackground(hasFocus ? focused : normal));
+        attachFocusMotion(tile, focused, normal);
 
         TextView text = new TextView(this);
         text.setText(label);
@@ -369,6 +395,22 @@ public class LauncherActivity extends Activity {
             }
         });
         return tile;
+    }
+
+    /** Short, interruptible focus transitions; transforms do not trigger row re-layout. */
+    private void attachFocusMotion(View tile, Drawable focused, Drawable normal) {
+        tile.setOnFocusChangeListener((v, hasFocus) -> {
+            v.animate().cancel();
+            v.setBackground(hasFocus ? focused : normal);
+            v.setElevation(hasFocus ? dp(14) : 0);
+            v.animate()
+                    .scaleX(hasFocus ? 1.055f : 1f)
+                    .scaleY(hasFocus ? 1.055f : 1f)
+                    .setDuration(hasFocus ? 220 : 160)
+                    .setInterpolator(hasFocus ? new OvershootInterpolator(0.65f)
+                            : new DecelerateInterpolator())
+                    .start();
+        });
     }
 
     private void launch(ComponentName cn) {
