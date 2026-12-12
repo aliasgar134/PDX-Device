@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Color;
 import java.io.InputStream;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -77,6 +78,8 @@ public class LauncherActivity extends Activity {
     private FrameLayout settingsOverlay;
     private ScrollView categoryScroll;
     private Bitmap wallpaperBitmap;
+    private int wallpaperAccent = ACCENT;
+    private View wallpaperShade;
     private ImageView wallpaperView;
     private String page = "home";
     private int generation;
@@ -99,6 +102,16 @@ public class LauncherActivity extends Activity {
     private int dp(float n) { return (int) (n * getResources().getDisplayMetrics().density + .5f); }
     private boolean motion() { return prefs.getBoolean("motion", true); }
     private int scene() { return Math.floorMod(prefs.getInt("scene", 0), SCENES.length); }
+    private int accent() { return prefs.getBoolean("adaptive", true) ? wallpaperAccent : ACCENT; }
+    private String displayName(App app) { return prefs.getString("alias_" + app.pkg, app.label); }
+    private void applyWallpaperShade() {
+        if (wallpaperShade == null) return;
+        int level = prefs.getInt("wallpaper_dim", 1);
+        int[] top = {0x54081422, 0x90081422, 0xC0081422};
+        int[] bottom = {0xC0081422, 0xE0081422, 0xF4081422};
+        wallpaperShade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{top[level], 0x90081422, bottom[level]}));
+    }
     private int speed() { return prefs.getInt("speed", 0) == 0 ? 210 : 110; }
     private GradientDrawable shape(int color, int radius, int stroke) {
         GradientDrawable d = new GradientDrawable();
@@ -163,10 +176,9 @@ public class LauncherActivity extends Activity {
         wallpaperView.setScaleType(ImageView.ScaleType.CENTER_CROP);
         if (wallpaperBitmap != null && !wallpaperBitmap.isRecycled()) wallpaperView.setImageBitmap(wallpaperBitmap);
         root.addView(wallpaperView, new FrameLayout.LayoutParams(-1, -1));
-        View shade = new View(this);
-        shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xA0081422, 0x8B081422, 0xEF081422}));
-        root.addView(shade, new FrameLayout.LayoutParams(-1, -1));
+        wallpaperShade = new View(this);
+        applyWallpaperShade();
+        root.addView(wallpaperShade, new FrameLayout.LayoutParams(-1, -1));
     }
     private void loadWallpaper() {
         String stored = prefs.getString("wallpaper_uri", "");
@@ -189,6 +201,7 @@ public class LauncherActivity extends Activity {
                 }
             } catch (Exception ignored) { }
             Bitmap decoded = result;
+            int sampledAccent = decoded == null ? ACCENT : sampleAccent(decoded);
             ui.post(() -> {
                 if (isDestroyed() || !stored.equals(prefs.getString("wallpaper_uri", ""))) {
                     if (decoded != null) decoded.recycle(); return;
@@ -198,9 +211,27 @@ public class LauncherActivity extends Activity {
                     return;
                 }
                 wallpaperBitmap = decoded;
+                wallpaperAccent = sampledAccent;
                 if (wallpaperView != null) wallpaperView.setImageBitmap(decoded);
+                if ("home".equals(page)) showHome();
+                else if ("settings".equals(page)) showSettings();
             });
         });
+    }
+    // Sample a tiny grid once on load; never run palette extraction during focus animations.
+    private int sampleAccent(Bitmap bitmap) {
+        float[] hsv = new float[3]; float hueX = 0, hueY = 0; int count = 0;
+        for (int y = 1; y < 8; y++) for (int x = 1; x < 8; x++) {
+            int pixel = bitmap.getPixel(x * bitmap.getWidth() / 8, y * bitmap.getHeight() / 8);
+            Color.colorToHSV(pixel, hsv);
+            if (hsv[1] < .18f || hsv[2] < .15f) continue;
+            double angle = Math.toRadians(hsv[0]);
+            hueX += Math.cos(angle); hueY += Math.sin(angle); count++;
+        }
+        if (count == 0) return ACCENT;
+        float hue = (float) Math.toDegrees(Math.atan2(hueY, hueX));
+        if (hue < 0) hue += 360;
+        return Color.HSVToColor(new float[]{hue, .38f, .98f});
     }
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -221,7 +252,7 @@ public class LauncherActivity extends Activity {
         openPage("home");
         LinearLayout body = column(); body.setClipChildren(false); pad(body, 56, 0, 56, 64);
         LinearLayout top = new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL);
-        TextView brand = text("ALI  /  HOME", 19, ACCENT); brand.setLetterSpacing(.17f);
+        TextView brand = text("ALI  /  HOME", 19, accent()); brand.setLetterSpacing(.17f);
         top.addView(brand, new LinearLayout.LayoutParams(0, dp(48), 1));
         top.addView(action("ALL APPS  ›", () -> showDrawer("")));
         top.addView(action("SETTINGS  ⚙", this::showSettings));
@@ -242,7 +273,7 @@ public class LauncherActivity extends Activity {
                 new int[]{0xF2091728, 0xE608192B, 0x5008192B}));
         hero.addView(heroShade, new FrameLayout.LayoutParams(-1, -1));
         LinearLayout heroCopy = column(); pad(heroCopy, 36, 25, 24, 16);
-        TextView eyebrow = text(new SimpleDateFormat("EEEE  •  d MMMM", Locale.getDefault()).format(new Date()), 16, ACCENT); eyebrow.setLetterSpacing(.1f);
+        TextView eyebrow = text(new SimpleDateFormat("EEEE  •  d MMMM", Locale.getDefault()).format(new Date()), 16, accent()); eyebrow.setLetterSpacing(.1f);
         heroCopy.addView(eyebrow);
         heroTitle = text("Welcome home", 39, WHITE); heroTitle.setSingleLine(true);
         heroCopy.addView(heroTitle);
@@ -272,7 +303,7 @@ public class LauncherActivity extends Activity {
             }
             List<App> all = new ArrayList<>();
             for (App app : apps.values()) if (!hidden(app.pkg)) all.add(app);
-            all.sort(Comparator.comparing(a -> a.label.toLowerCase(Locale.ROOT)));
+            all.sort(Comparator.comparing(a -> displayName(a).toLowerCase(Locale.ROOT)));
             if (!all.isEmpty()) addRow(body, "All Apps  ·  Browse the full grid above",
                     all.subList(0, Math.min(12, all.size())));
         }
@@ -331,10 +362,10 @@ public class LauncherActivity extends Activity {
         gradient.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0x00000000, 0x55040B13, 0xE8081522}));
         tile.addView(gradient, new FrameLayout.LayoutParams(-1, -1));
-        TextView label = text(app.label, compact ? 17 : 20, WHITE); label.setTypeface(null, 1);
+        TextView label = text(displayName(app), compact ? 17 : 20, WHITE); label.setTypeface(null, 1);
         pad(label, 16, 0, 12, 12);
         FrameLayout.LayoutParams l = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM); tile.addView(label, l);
-        tile.setContentDescription(app.label + ". Long press for app actions");
+        tile.setContentDescription(displayName(app) + ". Long press for app actions");
         focus(tile, app);
         tile.setOnClickListener(v -> launch(app));
         tile.setOnLongClickListener(v -> { showAppActions(app); return true; });
@@ -373,14 +404,14 @@ public class LauncherActivity extends Activity {
             v.setBackground(shape(yes ? 0xFF28475D : PANEL, 18, 0));
             // Foreground sits above the banner and scrim; a background border is obscured by artwork.
             v.setForeground(yes ? shape(0x00000000, 16,
-                    prefs.getBoolean("outline", true) ? ACCENT : 0) : null);
+                    prefs.getBoolean("outline", true) ? accent() : 0) : null);
             v.setElevation(yes ? dp(14) : 0);
             if (motion()) v.animate().scaleX(yes ? 1.055f : 1f).scaleY(yes ? 1.055f : 1f)
                     .setDuration(yes ? speed() : speed() * 2 / 3).setInterpolator(yes ? new OvershootInterpolator(.6f) : new DecelerateInterpolator()).start();
             else { v.setScaleX(1); v.setScaleY(1); }
             if (yes && app != null && "home".equals(page)) {
                 focusedTile = v;
-                heroTitle.setText(app.label);
+                heroTitle.setText(displayName(app));
                 heroDetail.setText("Press OK to open  ·  Hold OK for app actions");
                 requestArtwork(app, image -> {
                     if (focusedTile != v || !"home".equals(page)) return;
@@ -405,18 +436,37 @@ public class LauncherActivity extends Activity {
     private void showAppActions(App app) {
         boolean favorite = java.util.Arrays.asList(prefs.getString("favorites", "").split(",")).contains(app.pkg);
         String[] choices = {"Open", favorite ? "Remove from Favorites" : "Add to Favorites",
-                "Hide from Home and All Apps", "Android app info"};
-        new android.app.AlertDialog.Builder(this).setTitle(app.label)
+                "Rename shortcut", "Hide from Home and All Apps", "Android app info"};
+        new android.app.AlertDialog.Builder(this).setTitle(displayName(app))
                 .setItems(choices, (dialog, which) -> {
                     if (which == 0) launch(app);
                     else if (which == 1) toggleFavorite(app.pkg);
-                    else if (which == 2) {
+                    else if (which == 2) renameApp(app);
+                    else if (which == 3) {
                         Set<String> changed = new HashSet<>(prefs.getStringSet("hidden", Collections.emptySet()));
                         changed.add(app.pkg); prefs.edit().putStringSet("hidden", changed).apply();
                         Toast.makeText(this, app.label + " hidden. Restore it in Settings.", Toast.LENGTH_LONG).show();
                         if ("home".equals(page)) showHome(); else showDrawer("");
                     } else openShortcut("app info", new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                             Uri.parse("package:" + app.pkg)));
+                }).show();
+    }
+    private void renameApp(App app) {
+        EditText input = new EditText(this); input.setSingleLine(true);
+        input.setText(displayName(app)); input.selectAll();
+        new android.app.AlertDialog.Builder(this).setTitle("Rename shortcut")
+                .setView(input).setNegativeButton("Cancel", null)
+                .setNeutralButton("Restore name", (d, which) -> {
+                    prefs.edit().remove("alias_" + app.pkg).apply();
+                    if ("home".equals(page)) showHome(); else showDrawer("");
+                })
+                .setPositiveButton("Save", (d, which) -> {
+                    String value = input.getText().toString().trim();
+                    if (value.isEmpty() || value.length() > 36) {
+                        Toast.makeText(this, "Use 1–36 characters", Toast.LENGTH_LONG).show(); return;
+                    }
+                    prefs.edit().putString("alias_" + app.pkg, value).apply();
+                    if ("home".equals(page)) showHome(); else showDrawer("");
                 }).show();
     }
     private void toggleFavorite(String pkg) {
@@ -443,7 +493,7 @@ public class LauncherActivity extends Activity {
         LinearLayout body = column(); pad(body, 56, 28, 56, 48);
         body.addView(action("‹  HOME", this::showHome));
         TextView title = text("All Apps", 38, WHITE); body.addView(title);
-        TextView hint = text("Search with the keyboard  ·  Hold OK to favorite  ·  Hide apps in Settings", 16, MUTED);
+        TextView hint = text("Search with the keyboard  ·  Hold OK for app actions  ·  Hidden apps in Settings", 16, MUTED);
         body.addView(hint);
         EditText search = new EditText(this); search.setSingleLine(true); search.setTextColor(WHITE);
         search.setHintTextColor(MUTED); search.setHint("Search installed apps"); search.setText(query);
@@ -457,8 +507,8 @@ public class LauncherActivity extends Activity {
         Runnable populate = () -> {
             grid.removeAllViews(); String filter = search.getText().toString().toLowerCase(Locale.ROOT);
             List<App> sorted = new ArrayList<>(apps.values());
-            sorted.sort(Comparator.comparing(a -> a.label.toLowerCase(Locale.ROOT)));
-            for (App app : sorted) if (!hidden(app.pkg) && app.label.toLowerCase(Locale.ROOT).contains(filter)) {
+            sorted.sort(Comparator.comparing(a -> displayName(a).toLowerCase(Locale.ROOT)));
+            for (App app : sorted) if (!hidden(app.pkg) && displayName(app).toLowerCase(Locale.ROOT).contains(filter)) {
                 View tile = card(app, true); GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
                 lp.width = dp(cardWidth); lp.height = dp(144); lp.setMargins(0, 0, dp(14), dp(16)); grid.addView(tile, lp);
             }
@@ -502,8 +552,17 @@ public class LauncherActivity extends Activity {
             }
         }));
         body.addView(option("Clear wallpaper", "Built-in scene", () -> {
-            prefs.edit().remove("wallpaper_uri").apply(); wallpaperBitmap = null;
+            prefs.edit().remove("wallpaper_uri").apply(); wallpaperBitmap = null; wallpaperAccent = ACCENT;
             if (wallpaperView != null) wallpaperView.setImageDrawable(null);
+            showSettings();
+        }));
+        body.addView(option("Wallpaper brightness", new String[]{"Bright", "Balanced", "Dim"}[
+                prefs.getInt("wallpaper_dim", 1)], () -> {
+            prefs.edit().putInt("wallpaper_dim", (prefs.getInt("wallpaper_dim", 1) + 1) % 3).apply();
+            applyWallpaperShade(); showSettings();
+        }));
+        body.addView(option("Adaptive accent", prefs.getBoolean("adaptive", true) ? "On" : "Off", () -> {
+            prefs.edit().putBoolean("adaptive", !prefs.getBoolean("adaptive", true)).apply();
             showSettings();
         }));
         body.addView(option("Scene", new String[]{"Midnight", "Ocean", "Dusk"}[scene()], () -> {
@@ -555,12 +614,13 @@ public class LauncherActivity extends Activity {
         body.addView(option("Reset launcher preferences", "Reset", () -> new android.app.AlertDialog.Builder(this)
                 .setMessage("Reset favorites, recents, hidden apps and appearance?")
                 .setNegativeButton("Cancel", null).setPositiveButton("Reset", (d, which) -> {
-                    prefs.edit().clear().apply(); wallpaperBitmap = null;
+                    prefs.edit().clear().apply(); wallpaperBitmap = null; wallpaperAccent = ACCENT;
+                    applyWallpaperShade();
                     if (wallpaperView != null) wallpaperView.setImageDrawable(null);
                     showSettings();
                 }).show()));
         ScrollView settingsScroll = scroll(body);
-        settingsScroll.setBackground(shape(0xFF112638, 24, ACCENT));
+        settingsScroll.setBackground(shape(0xFF112638, 24, accent()));
         settingsScroll.setOnClickListener(v -> { });
         int width = Math.min(dp(620), (int) (getResources().getDisplayMetrics().widthPixels * .7f));
         FrameLayout.LayoutParams panelLp = new FrameLayout.LayoutParams(width, -1, Gravity.END);
@@ -569,7 +629,7 @@ public class LauncherActivity extends Activity {
         back.post(back::requestFocus);
     }
     private void section(LinearLayout body, String name) {
-        TextView t = text(name, 16, ACCENT); t.setLetterSpacing(.12f);
+        TextView t = text(name, 16, accent()); t.setLetterSpacing(.12f);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.topMargin = dp(28); lp.bottomMargin = dp(8);
         body.addView(t, lp);
     }
@@ -679,7 +739,7 @@ public class LauncherActivity extends Activity {
         }
         section(body, "ADD INSTALLED APPS");
         List<App> sorted = new ArrayList<>(apps.values());
-        sorted.sort(Comparator.comparing(a -> a.label.toLowerCase(Locale.ROOT)));
+        sorted.sort(Comparator.comparing(a -> displayName(a).toLowerCase(Locale.ROOT)));
         for (App app : sorted) if (!members.contains(app.pkg)) body.addView(option(app.label, "Add", () -> {
             List<String> changed = categoryMembers(name); changed.add(app.pkg);
             prefs.edit().putString("members_" + name, toJson(changed)).apply();
@@ -705,7 +765,7 @@ public class LauncherActivity extends Activity {
         body.addView(text("Show or hide apps", 36, WHITE));
         body.addView(text("Hidden apps stay installed. Tap again to show them.", 17, MUTED));
         List<App> sorted = new ArrayList<>(apps.values());
-        sorted.sort(Comparator.comparing(a -> a.label.toLowerCase(Locale.ROOT)));
+        sorted.sort(Comparator.comparing(a -> displayName(a).toLowerCase(Locale.ROOT)));
         for (App app : sorted) body.addView(option(app.label, hidden(app.pkg) ? "Hidden" : "Visible", () -> {
             Set<String> changed = new HashSet<>(prefs.getStringSet("hidden", Collections.emptySet()));
             if (!changed.add(app.pkg)) changed.remove(app.pkg);
