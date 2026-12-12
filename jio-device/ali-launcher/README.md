@@ -1,89 +1,32 @@
-# Ali Launcher — owned Android TV home screen (Jio JMSC200A)
+# Ali Launcher — Android TV home (Jio JMSC200A)
 
-Fully-owned, pure-framework Java launcher (no external dependencies, no
-ads/trackers). Declares `HOME` + `LEANBACK_LAUNCHER`, so it can be trialled
-side-by-side with Projectivy and only made default after on-TV verification.
+Pure Java Android framework launcher; no runtime dependencies, ads, network or trackers. Designed for the Jio box (Android 11, 2 GB RAM, 1080p). This source is **not yet built or TV-verified in the current sandbox**; see [research and verification](RESEARCH_AND_VERIFICATION.md).
 
-## Editing the home rows (the customization point)
+## Home
 
-In `app/src/main/java/com/ali/launcher/LauncherActivity.java`, the `ROWS`
-constant is the whole layout config:
+- Focus-driven hero with app title, app banner (or icon fallback), gradient and short crossfade; 16:9 cards with artwork, labels, focus outline and inexpensive property-animation lift.
+- Curated editable `ROWS` constant near the top of `LauncherActivity.java`; Favorites (hold OK on an app) and Recently opened rows from actual local launches. Settings can hide and reorder curated rows at runtime.
+- Separate All Apps 5-column searchable drawer; Settings → Manage hidden apps. Hidden apps remain installed. Search supports keyboard input; D-pad/Enter and mouse activate native focusable tiles.
+- Built-in gradient scene selection, motion on/off, speed, outline, 12/24-hour clock, row visibility/order and reset from Ali's own Settings screen. Android TV, Wi-Fi, Apps and Developer shortcuts remain one click away. Back returns to Home.
+- Discovery is dispatched after the first home layout to a single worker. Banner/icon loading is lazy. No video wallpaper, bitmap blur or network weather.
 
-```java
-private static final Object[][] ROWS = {
-        {"Ali",    new String[]{"com.duckduckgo.mobile.android", "org.smarttube.stable"}},
-        {"Movies", new String[]{"org.smarttube.stable"}},
-        {"Apps",   new String[]{"com.termux", "com.swordfish.lemuroid"}},
-};
-```
+## Build
 
-Add/remove rows or package names there, rebuild, reinstall. `All Apps` is
-auto-discovered (leanback launchers first, then regular launchers), plus a
-Settings row. Tiles are D-pad/mouse focusable with a soft blue focus ring and a short,
-interruptible scale/elevation transition (220 ms in, 160 ms out). The
-wallpaper has a lightweight gradient scrim for contrast; no bitmap blur or
-animation library is used. The Settings row has a Theme tile that cycles
-through Midnight, Ocean, and Warm; the choice persists across restarts.
-The clock also shows the local date. No network or location permission is
-needed, so weather is intentionally not shown. Back stays on Home.
-
-## Build (JDK 17 + Android SDK platform 34 / build-tools 34)
-
-**Gradle-free (verified 2026-12-13 on the JMSC200A):** the app has zero
-dependencies, so `build-apk.ps1` builds it directly with
-aapt2 + javac + d8 + zipalign + apksigner — no Gradle/AGP download needed:
+Requires JDK 17 + Android SDK platform 34 / build-tools 34.0.0 + PowerShell. From this directory:
 
 ```powershell
 ./build-apk.ps1 -JdkRoot <jdk-17> -SdkRoot <android-sdk>
-# -> AliLauncher-debug.apk (local debug key, build-manual/ intermediates)
+# -> AliLauncher-debug.apk
 ```
 
-Or with Gradle: no wrapper is committed (binary). Generate one with a
-local Gradle 8.x once:
+**Check APK signing identity before updating a TV installation.** The script creates a local debug key; an APK signed by a different key cannot be installed with `adb install -r`. Do not uninstall the installed launcher merely to get around a signing mismatch without discussing loss of its local preferences.
 
 ```sh
-gradle wrapper --gradle-version 8.7   # one-time, produces gradlew + wrapper jar
-./gradlew assembleDebug               # -> app/build/outputs/apk/debug/app-debug.apk
-```
-
-`compileSdk/targetSdk 34`, `minSdk 26` (the JMSC200A runs Android 11/API 30,
-armeabi-v7a — the APK is Java-only, no native code).
-
-## Install + trial on the STB (ADB already unlocked/persistent)
-
-```sh
-adb connect 192.168.1.250:5555
 adb install -r AliLauncher-debug.apk
 adb shell am start -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -n com.ali.launcher/.LauncherActivity
-```
-
-> **HOME chooser caveat:** installing a second HOME app clears the
-> preferred HOME, so the HOME key shows a chooser until a default is
-> pinned. On Android 11 (`cmd role` holder commands do not exist yet) pin
-> explicitly with the `set-home-activity` command below — either keep
-> Projectivy during the trial, or switch to Ali when ready.
-
-Verify rows/focus with the remote + mouse first. Only then switch the
-default HOME (Android 11):
-
-```sh
-# Make Ali the default HOME (only after on-TV verification):
-adb shell cmd package set-home-activity com.ali.launcher/.LauncherActivity
-# Verify:
 adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME
-# Rollback to Projectivy:
+# Projectivy rollback, only if needed:
 adb shell cmd package set-home-activity com.spocky.projengmenu/.ui.home.MainActivity
 ```
 
-## Status (verified 2026-12-13 on the real JMSC200A)
-
-- Built with `build-apk.ps1` (JDK 17 Corretto + SDK 34): 16.8 KB APK,
-  apksigner v2/v3 verified. Installed side-by-side via ADB (`Success`).
-- On-TV proof: screenshots show the **Ali** row (DuckDuckGo focused,
-  pink focus ring + SmartTube), **Movies** row, live clock; D-pad RIGHT
-  moved focus to SmartTube and ENTER launched it
-  (`org.smarttube.stable/...BrowseActivity` resumed).
-- Projectivy was re-pinned as default HOME after the trial
-  (`set-home-activity com.spocky.projengmenu/.ui.home.MainActivity`,
-  resolve shows `isDefault=true`) and the TV was left on Projectivy home.
-  Ali is **not** the default HOME yet — switch only on the owner's word.
+The app targets API 34, minimum API 26; pure Java, no native ABI dependency. HOME is handled by Android; there is no boot receiver or splash delay. See [verification checklist](RESEARCH_AND_VERIFICATION.md) for required real-TV screenshots and timing.
