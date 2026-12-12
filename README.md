@@ -19,7 +19,7 @@ small Devices-section patch that connects it lives in
 | `backend/supabase/migrations/20261213120000_pdx_device_pairing.sql` | Additive `pdx_*` tables + `shared-files` bucket + service-role RPCs on top of the JARVIS core schema (`device_nodes` etc.) |
 | `backend/supabase/functions/` | `register-device`, `device-heartbeat`, `issue-signed-url`, `file-upsert`, `sync-report` (+ shared dual-protocol auth) |
 | `backend/supabase/config.toml` | `verify_jwt=false` for device functions (per-device tokens, not user JWTs) |
-| `device-agents/shared/agent.py` | Termux phone agent v0.3.0 (Session-2 v0.2 base + ratified `register` + signed-URL `sync-cloud`) |
+| `device-agents/shared/agent.py` | Termux phone agent v0.3.0 (Session-2 v0.2 base + ratified `register` + signed-URL `sync-cloud`). **Note:** owner decision 2026-12-13 — canonical phone protocol is PerJarvis B (`/api/devices/enroll`, Session-2 agent on its branch); this agent implements protocol A (see docs banner) |
 | `device-agents/shared/test_agent_mock.py` | Self-contained mock-backend end-to-end test (`python3 test_agent_mock.py`) |
 | `jio-device/ali-launcher/` | Owned Android TV launcher (pure Java, editable `ROWS`); `build-apk.ps1` = Gradle-free APK build, verified on the real JMSC200A |
 | `jio-device/agent/heartbeat.py` | Jio-box Termux heartbeat (flat payload, `X-Device-*` auth) |
@@ -51,6 +51,14 @@ tolerant of the tables being absent.
 
 ## Status
 
+- **Canonical phone protocol (owner decision 2026-12-13): B** — PerJarvis
+  dashboard `/api/devices/enroll` + `/api/devices/heartbeat` with the
+  Session-2 agent. This repo's Edge Functions (protocol A) remain for the
+  Jio heartbeat path / as documented alternative — see the banner in
+  `docs/PDX_DEVICE_API.md`. The dashboard patch in `dashboard-integration/`
+  was written against protocol A tables and must be re-checked against
+  canonical B before applying to current PerJarvis `main` (which has moved
+  since: enroll/heartbeat/pair routes, diagnostics, file routes).
 - Backend + dashboard patch: built and verified locally
   (`npm ci`/typecheck/6-6 tests/`next build` on the PerJarvis side).
 - Agent v0.3.0: mock end-to-end test passes.

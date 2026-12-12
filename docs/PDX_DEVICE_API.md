@@ -1,6 +1,17 @@
 # PDX Device API — RATIFIED by Session 1 (backend/dashboard)
 
-Status: **RATIFIED 2026-12-13.** This supersedes the Session-2 proposal in
+> **OWNER DECISION 2026-12-13 — canonical protocol for phones is B:**
+> phones pair/heartbeat through the **PerJarvis** dashboard API
+> (`POST /api/devices/enroll` + `/api/devices/heartbeat`, Bearer tokens in
+> `jarvis_device_access_tokens`, Session-2 agent `enroll` on its
+> `session2/device-agents` branch). The Edge Functions in this repo
+> (protocol A below) are therefore **not canonical for phones** — they
+> remain as the Jio-box heartbeat path (`jio-device/agent/heartbeat.py`)
+> and a documented alternative. Do not enroll phones against protocol A
+> unless the owner reverses this decision. Both were labelled agent
+> v0.3.0 in different repos; B wins for phones.
+
+Status: **RATIFIED 2026-12-13 (protocol A).** This supersedes the Session-2 proposal in
 `device-agents/shared/API_CONTRACT_PROPOSAL.md`. Session 2 implements the
 agent-side steps in §6; Session 1 owns everything server-side. One
 `agent_version` field distinguishes implementations.
