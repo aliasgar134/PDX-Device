@@ -81,7 +81,10 @@ public class LauncherActivity extends Activity {
     private SharedPreferences prefs;
     private FrameLayout root;
     private FrameLayout hero;
-    private TextView heroTitle, heroDetail, clock, focusStatus, networkView;
+    private TextView heroTitle, heroDetail, clock, focusStatus, networkView, dateView;
+    private EditText drawerSearch;
+    private String drawerQuery = "";
+    private Runnable drawerPopulate;
     private ImageView heroArt;
     private View focusedTile;
     private FrameLayout settingsOverlay;
@@ -107,6 +110,8 @@ public class LauncherActivity extends Activity {
         @Override public void run() {
             if (networkView != null && networkView.getParent() != null)
                 networkView.setText(connectionLabel());
+            if (dateView != null && dateView.getParent() != null)
+                dateView.setText(new SimpleDateFormat("EEEE  ·  d MMMM", Locale.getDefault()).format(new Date()));
             if (clock != null) clock.setText(new SimpleDateFormat(
                     prefs.getBoolean("clock_24", false) ? "HH:mm" : "h:mm a",
                     Locale.getDefault()).format(new Date()));
@@ -186,6 +191,12 @@ public class LauncherActivity extends Activity {
         else discoverAsync();
     }
     @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if ("drawer".equals(page) && drawerSearch != null && root.findFocus() != drawerSearch) {
+            int typed = event.getUnicodeChar();
+            if (event.getRepeatCount() == 0 && Character.isLetterOrDigit(typed)) {
+                drawerSearch.requestFocus(); drawerSearch.append(String.valueOf((char) typed)); return true;
+            }
+        }
         if ("home".equals(page)) {
             if (keyCode == KeyEvent.KEYCODE_SEARCH) { showDrawer(""); return true; }
             if (keyCode == KeyEvent.KEYCODE_MENU) { showSettings(); return true; }
@@ -274,12 +285,14 @@ public class LauncherActivity extends Activity {
                 }
                 if (changed || wasCached) {
                     if ("home".equals(page)) showHome();
-                    else if ("drawer".equals(page)) showDrawer("");
+                    else if ("drawer".equals(page)) showDrawer(drawerQuery);
                 }
             });
         });
     }
     private void openPage(String next) {
+        if (drawerPopulate != null) ui.removeCallbacks(drawerPopulate);
+        drawerPopulate = null; drawerSearch = null;
         page = next; root.removeAllViews(); settingsOverlay = null; focusedTile = null;
         landscapeRows.clear();
         focusStatus = null;
@@ -481,8 +494,8 @@ public class LauncherActivity extends Activity {
         LinearLayout caption = column();
         TextView greeting = text("YOUR SPACE", 14, WHITE); greeting.setLetterSpacing(.18f);
         caption.addView(greeting);
-        TextView date = text(new SimpleDateFormat("EEEE  ·  d MMMM", Locale.getDefault()).format(new Date()), 22, WHITE);
-        caption.addView(date);
+        dateView = text(new SimpleDateFormat("EEEE  ·  d MMMM", Locale.getDefault()).format(new Date()), 22, WHITE);
+        caption.addView(dateView);
         FrameLayout.LayoutParams captionLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.LEFT);
         captionLp.topMargin = dp(22); stage.addView(caption, captionLp);
         LinearLayout panel = column(); pad(panel, 20, 16, 20, 14);
@@ -563,7 +576,7 @@ public class LauncherActivity extends Activity {
         }
         landscapeRows.add(rowTiles);
         rail.addView(strip);
-        LinearLayout.LayoutParams railLp = new LinearLayout.LayoutParams(-1, dp(106));
+        LinearLayout.LayoutParams railLp = new LinearLayout.LayoutParams(-1, dp(112));
         body.addView(rail, railLp);
         if ("QUICK LAUNCH".equals(title) && strip.getChildCount() > 0)
             strip.post(() -> strip.getChildAt(0).requestFocus());
@@ -572,13 +585,13 @@ public class LauncherActivity extends Activity {
         FrameLayout tile = new FrameLayout(this);
         tile.setBackground(shape(0xA827203B, 12, 0)); tile.setFocusable(true); tile.setClickable(true);
         tile.setTag(app.pkg);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(92), dp(82));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(104), dp(88));
         lp.rightMargin = dp(12); tile.setLayoutParams(lp);
         ImageView icon = new ImageView(this); icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         FrameLayout.LayoutParams imageLp = new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         imageLp.topMargin = dp(5); tile.addView(icon, imageLp);
         requestIcon(app, d -> { if (icon.getParent() != null) icon.setImageDrawable(d); });
-        TextView label = text(displayName(app), 12, WHITE); label.setGravity(Gravity.CENTER); label.setSingleLine(true);
+        TextView label = text(displayName(app), 14, WHITE); label.setGravity(Gravity.CENTER); label.setSingleLine(true);
         pad(label, 4, 0, 4, 5); tile.addView(label, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         tile.setContentDescription(displayName(app) + ". Hold OK for actions");
         focus(tile, app); tile.setOnClickListener(v -> launch(app));
@@ -875,7 +888,7 @@ public class LauncherActivity extends Activity {
                         Set<String> changed = new HashSet<>(prefs.getStringSet("hidden", Collections.emptySet()));
                         changed.add(app.pkg); prefs.edit().putStringSet("hidden", changed).apply();
                         Toast.makeText(this, app.label + " hidden. Restore it in Settings.", Toast.LENGTH_LONG).show();
-                        if ("home".equals(page)) showHome(); else showDrawer("");
+                        if ("home".equals(page)) showHome(); else showDrawer(drawerQuery);
                     } else openShortcut("app info", new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                             Uri.parse("package:" + app.pkg)));
                 }).show();
@@ -887,7 +900,7 @@ public class LauncherActivity extends Activity {
                 .setView(input).setNegativeButton("Cancel", null)
                 .setNeutralButton("Restore name", (d, which) -> {
                     prefs.edit().remove("alias_" + app.pkg).apply();
-                    if ("home".equals(page)) showHome(); else showDrawer("");
+                    if ("home".equals(page)) showHome(); else showDrawer(drawerQuery);
                 })
                 .setPositiveButton("Save", (d, which) -> {
                     String value = input.getText().toString().trim();
@@ -895,7 +908,7 @@ public class LauncherActivity extends Activity {
                         Toast.makeText(this, "Use 1–36 characters", Toast.LENGTH_LONG).show(); return;
                     }
                     prefs.edit().putString("alias_" + app.pkg, value).apply();
-                    if ("home".equals(page)) showHome(); else showDrawer("");
+                    if ("home".equals(page)) showHome(); else showDrawer(drawerQuery);
                 }).show();
     }
     private void toggleFavorite(String pkg) {
@@ -906,7 +919,7 @@ public class LauncherActivity extends Activity {
         if (adding) names.add(0, pkg);
         prefs.edit().putString("favorites", TextUtils.join(",", names)).apply();
         Toast.makeText(this, adding ? "Added to favorites" : "Removed from favorites", Toast.LENGTH_SHORT).show();
-        if ("home".equals(page)) showHome(); else showDrawer("");
+        if ("home".equals(page)) showHome(); else showDrawer(drawerQuery);
     }
     private void launch(App app) {
         try {
@@ -918,7 +931,7 @@ public class LauncherActivity extends Activity {
         } catch (Exception e) { Toast.makeText(this, "Could not open " + app.label, Toast.LENGTH_SHORT).show(); }
     }
     private void showDrawer(String query) {
-        openPage("drawer");
+        openPage("drawer"); drawerQuery = query;
         LinearLayout body = column(); pad(body, 56, 28, 56, 48);
         body.addView(action("‹  HOME", this::showHome));
         TextView title = text("All Apps", 38, WHITE); body.addView(title);
@@ -926,7 +939,9 @@ public class LauncherActivity extends Activity {
         body.addView(hint);
         EditText search = new EditText(this); search.setSingleLine(true); search.setTextColor(WHITE);
         search.setHintTextColor(MUTED); search.setHint("Search installed apps"); search.setText(query);
-        search.setInputType(InputType.TYPE_CLASS_TEXT); body.addView(search, new LinearLayout.LayoutParams(-1, dp(58)));
+        search.setInputType(InputType.TYPE_CLASS_TEXT);
+        search.setSelection(search.length()); drawerSearch = search;
+        body.addView(search, new LinearLayout.LayoutParams(-1, dp(58)));
         int usableDp = (int) (getResources().getDisplayMetrics().widthPixels
                 / getResources().getDisplayMetrics().density) - 112;
         int columns = Math.max(2, Math.min(5, usableDp / 204));
@@ -934,6 +949,7 @@ public class LauncherActivity extends Activity {
         GridLayout grid = new GridLayout(this); grid.setColumnCount(columns); pad(grid, 8, 20, 0, 10);
         body.addView(grid); root.addView(scroll(body));
         Runnable populate = () -> {
+            if (!"drawer".equals(page) || grid.getParent() == null) return;
             grid.removeAllViews(); String filter = search.getText().toString().toLowerCase(Locale.ROOT);
             List<App> sorted = new ArrayList<>(apps.values());
             sorted.sort(Comparator.comparing(a -> displayName(a).toLowerCase(Locale.ROOT)));
@@ -943,13 +959,18 @@ public class LauncherActivity extends Activity {
             }
             if (grid.getChildCount() == 0) grid.addView(text("No matching apps", 20, MUTED));
         };
+        drawerPopulate = populate;
         search.addTextChangedListener(new android.text.TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
-            public void onTextChanged(CharSequence s, int start, int before, int count) { populate.run(); }
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                drawerQuery = s.toString();
+                ui.removeCallbacks(populate); ui.postDelayed(populate, 110);
+            }
             public void afterTextChanged(android.text.Editable e) { }
         });
         populate.run();
-        if (grid.getChildCount() > 0) grid.post(() -> grid.getChildAt(0).requestFocus());
+        if (!query.isEmpty()) search.post(search::requestFocus);
+        else if (grid.getChildCount() > 0) grid.post(() -> grid.getChildAt(0).requestFocus());
     }
     private void closeSettings() {
         if (settingsOverlay != null) root.removeView(settingsOverlay);
