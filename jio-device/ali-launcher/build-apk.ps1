@@ -44,7 +44,7 @@ $sources = @(
 ) | ForEach-Object FullName
 # javac writes notes/deprecation warnings to stderr; only exit code matters.
 $prevPref = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-$javacOutput = & "$JdkRoot\bin\javac.exe" --release 11 -cp $androidJar -d "$build\classes" $sources 2>&1
+$javacOutput = & "$JdkRoot\bin\javac.exe" --release 11 -encoding UTF-8 -cp $androidJar -d "$build\classes" $sources 2>&1
 $javacExit = $LASTEXITCODE
 $ErrorActionPreference = $prevPref
 $javacOutput | ForEach-Object { Write-Host $_ }
