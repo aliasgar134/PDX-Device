@@ -14,6 +14,11 @@ repos before starting work. Owner relays summaries between sessions.
   (`/sdcard/pdx-heartbeat.py --loop`, accepted ~every 60 s, log
   `/sdcard/pdx/heartbeat.log`). A duplicate loop from an earlier copy
   (`/sdcard/pdx/heartbeat.py`) was found and killed 2026-12-13.
+  Reboot recovery: `sh /sdcard/pdx/start-all.sh` (repo:
+  `jio-device/agent/start-all.sh`) restarts all three idempotently —
+  restart tested 2026-12-13 (heartbeat killed → start-all revived it);
+  `~/.termux/boot/00-pdx.sh` hook is in place if Termux:Boot is ever
+  installed on the box (it is not currently).
 - **Redmi `192.168.1.110` / Honor `192.168.1.136`**: port 8022 open;
   PC key NOT authorized (their own keys/hub mesh). Enrolled in B,
   Online in dashboard per Session-2 (2026-12-13). Phone-side process
@@ -29,7 +34,7 @@ repos before starting work. Owner relays summaries between sessions.
 | PDX-Device | `main` | `bcbc206` | Arena launcher merged; B heartbeat canonical merged (`4a1a24a`) |
 | PDX-Device | `jio/protocol-b-heartbeat` | merged | Session-1/2 B agent — canonical file now on main |
 | PDX-Device | `arena/25c0259a-pdx-device` | merged | Arena redesign — canonical launcher now on main |
-| PerJarvis | `main` = `session2/device-agents` | `1b768ac` | B enroll/heartbeat/pair live; Jio enrollment recorded |
+| PerJarvis | `main` = `session2/device-agents` | `1b768ac` | B enroll/heartbeat/pair live; Jio enrollment recorded; dashboard = single `jarvis-app.tsx` (Session-1 lane) |
 | PerJarvis | `arena/b492624a-perjarvis` | `7681afa` | Jarvis-side arena work (diagnostics/files) |
 
 ## Decisions in force
