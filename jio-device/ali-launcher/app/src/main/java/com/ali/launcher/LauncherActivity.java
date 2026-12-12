@@ -947,7 +947,12 @@ public class LauncherActivity extends Activity {
         int columns = Math.max(2, Math.min(5, usableDp / 204));
         int cardWidth = Math.max(128, usableDp / columns - 16);
         GridLayout grid = new GridLayout(this); grid.setColumnCount(columns); pad(grid, 8, 20, 0, 10);
-        body.addView(grid); root.addView(scroll(body));
+        body.addView(grid);
+        TextView empty = text("", 19, MUTED);
+        body.addView(empty);
+        View showHidden = action("MANAGE HIDDEN APPS  ›", this::showVisibility);
+        body.addView(showHidden); showHidden.setVisibility(View.GONE);
+        root.addView(scroll(body));
         Runnable populate = () -> {
             if (!"drawer".equals(page) || grid.getParent() == null) return;
             grid.removeAllViews(); String filter = search.getText().toString().toLowerCase(Locale.ROOT);
@@ -957,7 +962,16 @@ public class LauncherActivity extends Activity {
                 View tile = card(app, true); GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
                 lp.width = dp(cardWidth); lp.height = dp(144); lp.setMargins(0, 0, dp(14), dp(16)); grid.addView(tile, lp);
             }
-            if (grid.getChildCount() == 0) grid.addView(text("No matching apps", 20, MUTED));
+            if (grid.getChildCount() == 0) {
+                int visible = 0;
+                for (App app : apps.values()) if (!hidden(app.pkg)) visible++;
+                empty.setText(!filter.isEmpty() ? "No apps match “" + search.getText() + "”. Try another name."
+                        : apps.isEmpty() ? (scanFailed ? "App scan failed. Return Home to retry."
+                            : scanComplete ? "No launchable apps found." : "Finding installed apps…")
+                        : "All apps are hidden. Restore one in Settings.");
+                empty.setVisibility(View.VISIBLE);
+                showHidden.setVisibility(!apps.isEmpty() && visible == 0 ? View.VISIBLE : View.GONE);
+            } else { empty.setVisibility(View.GONE); showHidden.setVisibility(View.GONE); }
         };
         drawerPopulate = populate;
         search.addTextChangedListener(new android.text.TextWatcher() {
