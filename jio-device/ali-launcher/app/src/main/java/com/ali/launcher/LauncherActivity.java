@@ -22,6 +22,7 @@ import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
 import android.widget.EditText;
@@ -73,11 +74,13 @@ public class LauncherActivity extends Activity {
     private SharedPreferences prefs;
     private FrameLayout root;
     private FrameLayout hero;
-    private TextView heroTitle, heroDetail, clock;
+    private TextView heroTitle, heroDetail, clock, focusStatus;
     private ImageView heroArt;
     private View focusedTile;
     private FrameLayout settingsOverlay;
     private ScrollView categoryScroll;
+    private ScrollView settingsScroll;
+    private String lastFocusedPkg;
     private Bitmap wallpaperBitmap;
     private int wallpaperAccent = ACCENT;
     private View wallpaperShade;
@@ -173,6 +176,7 @@ public class LauncherActivity extends Activity {
     }
     private void openPage(String next) {
         page = next; root.removeAllViews(); settingsOverlay = null; focusedTile = null;
+        focusStatus = null;
         wallpaperView = new ImageView(this);
         wallpaperView.setScaleType(ImageView.ScaleType.CENTER_CROP);
         if (wallpaperBitmap != null && !wallpaperBitmap.isRecycled()) wallpaperView.setImageBitmap(wallpaperBitmap);
@@ -321,15 +325,29 @@ public class LauncherActivity extends Activity {
         contentLp.topMargin = dp(72);
         root.addView(homeScroll, contentLp);
         root.addView(top, new FrameLayout.LayoutParams(-1, dp(72), Gravity.TOP));
-        // Top navigation remains available even before discovery finishes.
-        if (focusedTile == null) top.post(() -> {
-            if (focusedTile == null && top.getChildCount() > 1) top.getChildAt(1).requestFocus();
+        // Restore the actual card after app return/discovery; never jump to Apps accidentally.
+        top.post(() -> {
+            View restore = lastFocusedPkg == null ? null : findTagged(root, lastFocusedPkg);
+            if (restore != null && restore.isFocusable()) restore.requestFocus();
+            else if (focusedTile == null && top.getChildCount() > 1) top.getChildAt(1).requestFocus();
         });
+    }
+    private View findTagged(View tree, String tag) {
+        if (tag.equals(tree.getTag())) return tree;
+        if (tree instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) tree;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View match = findTagged(group.getChildAt(i), tag);
+                if (match != null) return match;
+            }
+        }
+        return null;
     }
     private void buildDeck(LinearLayout body) {
         List<App> order = new ArrayList<>(); Set<String> seen = new HashSet<>();
-        for (App app : selected("favorites")) if (seen.add(app.pkg)) order.add(app);
+        boolean hasRecent = !selected("recent").isEmpty();
         for (App app : selected("recent")) if (seen.add(app.pkg)) order.add(app);
+        for (App app : selected("favorites")) if (seen.add(app.pkg)) order.add(app);
         for (App app : apps.values()) if (!hidden(app.pkg) && seen.add(app.pkg)) order.add(app);
         int screenDp = (int) (getResources().getDisplayMetrics().widthPixels
                 / getResources().getDisplayMetrics().density);
@@ -351,17 +369,18 @@ public class LauncherActivity extends Activity {
                 new int[]{0x00102235, 0x99102235, 0xE6102235}));
         hero.addView(shade, new FrameLayout.LayoutParams(-1, -1));
         LinearLayout heroCopy = column(); pad(heroCopy, 24, 0, 20, 24);
-        TextView overline = text("CONTINUE  /  YOUR SPACE", 13, accent()); heroCopy.addView(overline);
+        TextView overline = text(hasRecent ? "CONTINUE  /  YOUR SPACE" : "YOUR SPACE  /  APPS", 13, accent());
+        heroCopy.addView(overline);
         heroTitle = text(order.isEmpty() ? "Your apps" : displayName(order.get(0)), 30, WHITE);
         heroTitle.setTypeface(null, 1); heroCopy.addView(heroTitle);
         heroDetail = text("Press OK to open", 15, MUTED); heroCopy.addView(heroDetail);
         hero.addView(heroCopy, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         if (!order.isEmpty()) {
             App featured = order.get(0);
-            hero.setFocusable(true); hero.setClickable(true);
+            hero.setFocusable(true); hero.setClickable(true); hero.setTag(featured.pkg);
             focus(hero, featured); hero.setOnClickListener(v -> launch(featured));
             hero.setOnLongClickListener(v -> { showAppActions(featured); return true; });
-            requestArtwork(featured, d -> {
+            requestIcon(featured, d -> {
                 if (heroArt.getParent() != null) heroArt.setImageDrawable(d);
             });
         }
@@ -382,6 +401,9 @@ public class LauncherActivity extends Activity {
         dock.addView(deckDock("WI-FI", () -> openShortcut("Wi-Fi", new Intent(Settings.ACTION_WIFI_SETTINGS))));
         dock.addView(deckDock("ANDROID TV", () -> openShortcut("TV Settings", new Intent(Settings.ACTION_SETTINGS))));
         dock.addView(deckDock("PERSONALIZE", this::showSettings));
+        focusStatus = text("Your apps, your space. No ads.", 17, MUTED);
+        LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(-1, dp(32));
+        statusLp.topMargin = dp(12); body.addView(focusStatus, statusLp);
         if (order.isEmpty()) body.addView(text("Finding installed apps…", 18, MUTED));
         else hero.post(hero::requestFocus);
     }
@@ -404,11 +426,11 @@ public class LauncherActivity extends Activity {
     }
     private View deckApp(App app) {
         FrameLayout tile = new FrameLayout(this); tile.setBackground(shape(0xDD253849, 20, 0));
-        tile.setFocusable(true); tile.setClickable(true);
+        tile.setFocusable(true); tile.setClickable(true); tile.setTag(app.pkg);
         ImageView image = new ImageView(this); image.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(dp(78), dp(78), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         iconLp.topMargin = dp(12); tile.addView(image, iconLp);
-        requestArtwork(app, d -> { if (image.getParent() != null) image.setImageDrawable(d); });
+        requestIcon(app, d -> { if (image.getParent() != null) image.setImageDrawable(d); });
         TextView label = text(displayName(app), 16, WHITE); label.setGravity(Gravity.CENTER);
         label.setMaxLines(2); pad(label, 8, 0, 8, 8);
         tile.addView(label, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
@@ -468,6 +490,7 @@ public class LauncherActivity extends Activity {
         pad(label, 16, 0, 12, 12);
         FrameLayout.LayoutParams l = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM); tile.addView(label, l);
         tile.setContentDescription(displayName(app) + ". Long press for app actions");
+        tile.setTag(app.pkg);
         focus(tile, app);
         tile.setOnClickListener(v -> launch(app));
         tile.setOnLongClickListener(v -> { showAppActions(app); return true; });
@@ -477,25 +500,34 @@ public class LauncherActivity extends Activity {
         return d != null && d.getIntrinsicWidth() > 0 && d.getIntrinsicHeight() > 0
                 && d.getIntrinsicWidth() < d.getIntrinsicHeight() * 1.4f;
     }
+    private void requestIcon(App app, Consumer<Drawable> callback) {
+        requestArtwork(app, true, callback);
+    }
     private void requestArtwork(App app, Consumer<Drawable> callback) {
-        if (art.containsKey(app.pkg)) { callback.accept(art.get(app.pkg)); return; }
-        List<Consumer<Drawable>> waiting = artWaiters.get(app.pkg);
+        requestArtwork(app, false, callback);
+    }
+    private void requestArtwork(App app, boolean iconOnly, Consumer<Drawable> callback) {
+        String key = app.pkg + (iconOnly ? ":icon" : ":banner");
+        if (art.containsKey(key)) { callback.accept(art.get(key)); return; }
+        List<Consumer<Drawable>> waiting = artWaiters.get(key);
         if (waiting != null) { waiting.add(callback); return; }
-        waiting = new ArrayList<>(); waiting.add(callback); artWaiters.put(app.pkg, waiting);
+        waiting = new ArrayList<>(); waiting.add(callback); artWaiters.put(key, waiting);
         final int request = generation;
         loader.execute(() -> {
             Drawable d = null;
             PackageManager pm = getPackageManager();
-            try { d = pm.getActivityBanner(app.component); } catch (Exception ignored) { }
-            if (d == null) try { d = pm.getApplicationBanner(app.pkg); } catch (Exception ignored) { }
+            if (!iconOnly) {
+                try { d = pm.getActivityBanner(app.component); } catch (Exception ignored) { }
+                if (d == null) try { d = pm.getApplicationBanner(app.pkg); } catch (Exception ignored) { }
+            }
             if (d == null) try { d = pm.getApplicationIcon(app.pkg); } catch (Exception ignored) { }
             final Drawable result = d;
             ui.post(() -> {
                 if (request != generation || isDestroyed()) return;
                 // Limit retained artwork on small-memory boxes. Visible views retain their own drawable.
                 if (art.size() >= 24) art.remove(art.keySet().iterator().next());
-                art.put(app.pkg, result);
-                List<Consumer<Drawable>> callbacks = artWaiters.remove(app.pkg);
+                art.put(key, result);
+                List<Consumer<Drawable>> callbacks = artWaiters.remove(key);
                 if (callbacks != null) for (Consumer<Drawable> consumer : callbacks) consumer.accept(result);
             });
         });
@@ -524,6 +556,12 @@ public class LauncherActivity extends Activity {
             else { v.setScaleX(1); v.setScaleY(1); }
             if (yes && app != null && "home".equals(page)) {
                 focusedTile = v;
+                lastFocusedPkg = app.pkg;
+                if (prefs.getBoolean("deck_layout", true)) {
+                    if (focusStatus != null)
+                        focusStatus.setText(displayName(app) + "  ·  OK to open  ·  Hold OK for app actions");
+                    return; // The lead tile must always describe the app it actually launches.
+                }
                 heroTitle.setText(displayName(app));
                 heroDetail.setText("Press OK to open  ·  Hold OK for app actions");
                 requestArtwork(app, image -> {
@@ -642,6 +680,13 @@ public class LauncherActivity extends Activity {
         else showHome();
     }
     private void showSettings() {
+        int previousY = "settings".equals(page) && settingsScroll != null ? settingsScroll.getScrollY() : 0;
+        String previousOption = null;
+        View oldFocus = root.findFocus();
+        if ("settings".equals(page) && oldFocus instanceof TextView) {
+            String oldLabel = ((TextView) oldFocus).getText().toString();
+            previousOption = oldLabel.split("     ·     ", 2)[0];
+        }
         if (!"home".equals(page) && !"settings".equals(page)) showHome();
         if (settingsOverlay != null) root.removeView(settingsOverlay);
         page = "settings";
@@ -737,14 +782,31 @@ public class LauncherActivity extends Activity {
                     if (wallpaperView != null) wallpaperView.setImageDrawable(null);
                     showSettings();
                 }).show()));
-        ScrollView settingsScroll = scroll(body);
+        settingsScroll = scroll(body);
         settingsScroll.setBackground(shape(0xFF112638, 24, accent()));
         settingsScroll.setOnClickListener(v -> { });
         int width = Math.min(dp(620), (int) (getResources().getDisplayMetrics().widthPixels * .7f));
         FrameLayout.LayoutParams panelLp = new FrameLayout.LayoutParams(width, -1, Gravity.END);
         settingsOverlay.addView(settingsScroll, panelLp);
         root.addView(settingsOverlay, new FrameLayout.LayoutParams(-1, -1));
-        back.post(back::requestFocus);
+        final String optionToRestore = previousOption;
+        settingsScroll.post(() -> {
+            settingsScroll.scrollTo(0, previousY);
+            View restore = optionToRestore == null ? null : findOption(settingsScroll, optionToRestore);
+            if (restore != null) restore.requestFocus(); else back.requestFocus();
+        });
+    }
+    private View findOption(View tree, String label) {
+        if (tree instanceof TextView && ((TextView) tree).getText().toString().startsWith(label + "     ·     "))
+            return tree;
+        if (tree instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) tree;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = findOption(group.getChildAt(i), label);
+                if (found != null) return found;
+            }
+        }
+        return null;
     }
     private void section(LinearLayout body, String name) {
         TextView t = text(name, 16, accent()); t.setLetterSpacing(.12f);
