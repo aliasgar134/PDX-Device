@@ -1,0 +1,25 @@
+# Secrets — never commit
+*.env
+.env*
+!.env.example
+**/device_key*
+**/device_token*
+**/heartbeats.jsonl
+**/queue.jsonl
+**/seq
+keys.txt
+id_ed25519*
+
+# Builds / caches
+node_modules/
+.next/
+__pycache__/
+*.pyc
+*.log
+.DS_Store
+
+# Ali Launcher artifacts
+jio-device/ali-launcher/build-manual/
+jio-device/ali-launcher/AliLauncher-debug.apk
+*.idsig
+*.keystore

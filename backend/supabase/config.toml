@@ -1,0 +1,21 @@
+# Supabase project config (used by `supabase functions deploy`).
+# Device-facing functions authenticate with per-device tokens
+# (Bearer / X-Device-Token, ratified in docs/PDX_DEVICE_API.md), NOT with
+# user JWTs, so JWT verification is disabled for them. The service-role
+# key stays server-side in Edge Functions only.
+project_id = "perjarvis"
+
+[functions.register-device]
+verify_jwt = false
+
+[functions.device-heartbeat]
+verify_jwt = false
+
+[functions.issue-signed-url]
+verify_jwt = false
+
+[functions.file-upsert]
+verify_jwt = false
+
+[functions.sync-report]
+verify_jwt = false
