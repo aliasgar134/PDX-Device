@@ -1,228 +1,278 @@
 #!/usr/bin/env python3
-"""PDX Jio-box agent (Termux, Python stdlib only) — PROTOCOL B.
+"""PDX Jio-box agent — protocol B (PerJarvis dashboard API), Termux stdlib only.
 
-Canonical path (owner decision 2026-12-13; PerJarvis Session-2 verified
-live): the JARVIS dashboard API, not the dormant PDX-Device Edge
-Functions (protocol A).
+Owner decision 2026-12-13: for phones AND the box, the canonical protocol is
+B — PerJarvis `POST /api/devices/enroll` + `POST /api/devices/heartbeat`
+(per-device Bearer token, hashed server-side). The PDX-Device Edge Functions
+(protocol A) stay as the documented alternative / dormant path; this agent
+no longer uses them.
 
-  Enroll:  POST {backend_url}/api/devices/enroll
-           {code, deviceKey(UUID), deviceName, osVersion, agentVersion}
-           -> {deviceId, accessToken, tokenType:"Bearer"} (token once only)
-  Heartbeat: POST {backend_url}/api/devices/heartbeat
-           Authorization: Bearer <accessToken>, exact body (see
-           collect_payload). Rate limit 1/45s server-side; this agent
-           loops at >=60s and backs off on 429.
+Setup (once, per box):
+  1. In the signed-in PerJarvis dashboard (Devices), generate a 10-minute
+     pairing code.
+  2. Enroll:  python3 heartbeat.py enroll --code <CODE>
+     Stores the returned token in /sdcard/pdx_device.json (chmod best-effort).
+     The token is never printed. The Supabase service-role key stays server-side.
+  3. Single heartbeat:  python3 heartbeat.py
+     Loop every 60s:    python3 heartbeat.py --loop 60   (server rate limit 45s)
 
-Config /sdcard/pdx_device.json (created by `enroll`, mode 600, NEVER
-commit or share):
-  {"backend_url": "https://perjarvis.vercel.app",
-   "device_id": "<uuid returned by enroll>",
-   "device_key": "<uuid generated once and persisted>",
-   "device_token": "<accessToken from enroll>"}
-
-Usage in Termux on the JMSC200A:
-  python3 heartbeat.py enroll --code <16-hex dashboard code>
-  python3 heartbeat.py                 (single heartbeat)
-  python3 heartbeat.py --loop 60       (loop; minimum enforced 60s)
-Without a config file it runs in DRY-RUN: prints the B payload only.
-
-Battery is null (no Termux:API on the box). LAN :8000 file serving is
-separate (protocol B has no file transfer) and stays in its own
-Termux session.
+Without enrollment it runs in DRY-RUN: prints the exact B payload JSON only,
+sends nothing. Battery is null (no Termux:API guaranteed on the box);
+storage/memory come from the filesystem; networkState is probed from
+/sys/class/net (eth0 → "ethernet", wlan0 → "wifi", else "unknown").
 """
 import json
 import os
-import subprocess
+import socket
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
 CONFIG_PATH = "/sdcard/pdx_device.json"
-AGENT_VERSION = "jio-b-0.1"
+UUID_PATH = "/sdcard/pdx/device_uuid"
+AGENT_VERSION = "jio-termux-0.2-b"
 DEFAULT_BACKEND = "https://perjarvis.vercel.app"
-MIN_LOOP_SECS = 60
+LOOP_SECS = 60
 
 
-def getprop(name, fallback=""):
+# ── helpers ──────────────────────────────────────────────────────────────────
+
+def validated_backend_url(value):
+    """Accept HTTPS origins; permit plain HTTP only for loopback dev."""
     try:
+        parsed = urllib.parse.urlsplit((value or "").strip())
+        hostname = parsed.hostname
+        _ = parsed.port  # validates malformed port syntax
+    except (AttributeError, TypeError, ValueError):
+        return ""
+    if not hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        return ""
+    if parsed.scheme == "https":
+        return parsed.geturl().rstrip("/")
+    if parsed.scheme == "http" and hostname.lower() in ("localhost", "127.0.0.1", "::1"):
+        return parsed.geturl().rstrip("/")
+    return ""
+
+
+class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Never forward pairing codes or bearer tokens to a redirect target."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def http_json(method, url, headers, body=None, timeout=30):
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    hdrs = {"User-Agent": "Mozilla/5.0 (Linux; Android; PDX-JioAgent/%s)" % AGENT_VERSION}
+    hdrs.update(headers or {})
+    if data:
+        hdrs["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+    # Force IPv4 (same lesson as the phones): avoids IPv6-with-no-route stalls.
+    _orig_gai = socket.getaddrinfo
+
+    def _ipv4_gai(host, port, family=0, socktype=0, proto=0, flags=0):
+        return _orig_gai(host, port, socket.AF_INET, socktype, proto, flags)
+
+    socket.getaddrinfo = _ipv4_gai
+    try:
+        opener = urllib.request.build_opener(NoRedirectHandler())
+        with opener.open(req, timeout=timeout) as resp:
+            return resp.status, resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode("utf-8", "replace")
+    except Exception as exc:  # keep the agent alive; offline is normal
+        return -1, str(exc)
+    finally:
+        socket.getaddrinfo = _orig_gai
+
+
+def getprop(name):
+    try:
+        import subprocess
+
         out = subprocess.run(["getprop", name], capture_output=True, text=True, timeout=5)
-        v = (out.stdout or "").strip()
-        return v or fallback
+        return out.stdout.strip() or "unknown"
     except Exception:
-        return fallback
+        return "unknown"
 
 
-def os_version():
-    rel = getprop("ro.build.version.release", "11")
-    sdk = getprop("ro.build.version.sdk", "30")
-    return ("Android %s (API %s)" % (rel, sdk))[:80]
+# ── config / identity ────────────────────────────────────────────────────────
+
+def load_config():
+    if not os.path.exists(CONFIG_PATH):
+        return {}
+    try:
+        with open(CONFIG_PATH) as fh:
+            return json.load(fh)
+    except Exception:
+        return {}
 
 
-def network_state():
-    for iface, state in (("wlan0", "wifi"), ("eth0", "ethernet")):
+def save_config(cfg):
+    parent = os.path.dirname(CONFIG_PATH)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(CONFIG_PATH, "w") as fh:
+        json.dump(cfg, fh, indent=2)
+    try:
+        os.chmod(CONFIG_PATH, 0o600)
+    except OSError:
+        pass  # shared-storage filesystems may not enforce modes
+
+
+def ensure_uuid():
+    try:
+        with open(UUID_PATH) as fh:
+            value = fh.read().strip()
+            if value:
+                return value
+    except OSError:
+        pass
+    value = str(uuid.uuid4())
+    try:
+        os.makedirs(os.path.dirname(UUID_PATH), exist_ok=True)
+        with open(UUID_PATH, "w") as fh:
+            fh.write(value + "\n")
+    except OSError:
+        pass
+    return value
+
+
+# ── telemetry → exact protocol-B heartbeat body ─────────────────────────────
+
+def _net_state():
+    for iface, label in (("eth0", "ethernet"), ("wlan0", "wifi")):
         try:
             with open("/sys/class/net/%s/operstate" % iface) as fh:
                 if fh.read().strip() == "up":
-                    return state
+                    return label
         except OSError:
-            continue
+            try:
+                if os.path.exists("/sys/class/net/%s" % iface):
+                    return label
+            except OSError:
+                pass
     return "unknown"
 
 
 def collect_payload():
     storage_free = storage_total = None
     try:
-        if hasattr(os, "statvfs"):
-            st = os.statvfs("/sdcard")
-            storage_free = st.f_bavail * st.f_frsize
-            storage_total = st.f_blocks * st.f_frsize
-    except OSError:
+        st = os.statvfs("/sdcard")
+        storage_free = st.f_bavail * st.f_frsize
+        storage_total = st.f_blocks * st.f_frsize
+    except Exception:
         pass
-    mem_total = mem_avail = None
+    mem_available = mem_total = None
     try:
         with open("/proc/meminfo") as fh:
             for line in fh:
-                if line.startswith("MemTotal:"):
+                if line.startswith("MemAvailable:"):
+                    mem_available = int(line.split()[1]) * 1024
+                elif line.startswith("MemTotal:"):
                     mem_total = int(line.split()[1]) * 1024
-                elif line.startswith("MemAvailable:"):
-                    mem_avail = int(line.split()[1]) * 1024
     except (OSError, ValueError, IndexError):
         pass
-    if mem_avail is not None and mem_total is not None and mem_avail > mem_total:
-        mem_avail = mem_total
-    if storage_free is not None and storage_total is not None and storage_free > storage_total:
-        storage_free = storage_total
     return {
         "batteryPercent": None,
         "storageFreeBytes": storage_free,
         "storageTotalBytes": storage_total,
-        "memoryAvailableBytes": mem_avail,
+        "memoryAvailableBytes": mem_available,
         "memoryTotalBytes": mem_total,
-        "cpuArch": (getprop("ro.product.cpu.abi", "unknown") or "unknown")[:40],
-        "networkState": network_state(),
-        "osVersion": os_version(),
+        "cpuArch": getprop("ro.product.cpu.abi"),
+        "networkState": _net_state(),
+        "osVersion": "Android %s" % getprop("ro.build.version.release"),
         "agentVersion": AGENT_VERSION,
     }
 
 
-def load_config():
-    if not os.path.exists(CONFIG_PATH):
-        return None
-    with open(CONFIG_PATH) as fh:
-        return json.load(fh)
-
-
-def save_config(cfg):
-    with open(CONFIG_PATH, "w") as fh:
-        json.dump(cfg, fh, indent=2)
-    try:
-        os.chmod(CONFIG_PATH, 0o600)
-    except OSError:
-        pass
-
-
-def http_post_json(url, body, headers=None, timeout=20):
-    req = urllib.request.Request(
-        url, data=json.dumps(body).encode(), method="POST",
-        headers={"Content-Type": "application/json", **(headers or {})},
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.status, resp.read().decode("utf-8", "replace")
-    except urllib.error.HTTPError as exc:
-        return exc.code, exc.read().decode("utf-8", "replace")
-    except Exception as exc:
-        return -1, str(exc)
-
-
-def ensure_device_key(cfg):
-    key = (cfg or {}).get("device_key") or ""
-    if key:
-        return key
-    return str(uuid.uuid4())
-
+# ── commands ─────────────────────────────────────────────────────────────────
 
 def cmd_enroll(code, backend_url):
-    cfg = load_config() or {"backend_url": backend_url or DEFAULT_BACKEND}
-    cfg.setdefault("backend_url", backend_url or DEFAULT_BACKEND)
-    if backend_url:
-        cfg["backend_url"] = backend_url
-    cfg["device_key"] = ensure_device_key(cfg)
+    cfg = load_config()
+    base_url = validated_backend_url(backend_url or cfg.get("backend_url") or DEFAULT_BACKEND)
+    if not base_url:
+        print("Pairing requires an HTTPS backend URL (HTTP only for loopback dev).")
+        return 2
     body = {
-        "code": code.strip().upper(),
-        "deviceKey": cfg["device_key"],
-        "deviceName": "jio-jmsc200a",
-        "osVersion": os_version(),
+        "code": (code or "").strip().upper(),
+        "deviceKey": ensure_uuid(),
+        "deviceName": "Jio %s (PDX box)" % getprop("ro.product.model"),
+        "osVersion": "Android %s" % getprop("ro.build.version.release"),
         "agentVersion": AGENT_VERSION,
     }
-    url = cfg["backend_url"].rstrip("/") + "/api/devices/enroll"
-    status, text = http_post_json(url, body)
-    print("enroll POST %s -> HTTP %s" % (url, status))
-    if status < 0 or status >= 300:
-        print("FAILED enroll: %s" % text[:300])
-        print("(403 = code invalid/expired/used — generate a fresh 10-min code in the dashboard.)")
+    status, text = http_json("POST", base_url + "/api/devices/enroll", {}, body)
+    print("enroll POST /api/devices/enroll -> HTTP %s" % status)
+    if status < 200 or status >= 300:
+        print("enroll failed: %s" % text[:400])
         return 1
     try:
         data = json.loads(text)
-    except Exception as exc:
-        print("FAILED enroll: unparsable response (%s): %s" % (exc, text[:200]))
+        token = data["accessToken"]
+        enrolled_id = data["deviceId"]
+    except Exception:
+        print("enroll response malformed — token NOT stored.")
         return 1
-    token = data.get("accessToken")
-    if not token or not data.get("deviceId"):
-        print("FAILED enroll: missing deviceId/accessToken in response: %s" % text[:200])
-        return 1
-    cfg["device_id"] = data["deviceId"]
-    cfg["device_token"] = token
+    cfg.update({
+        "backend_url": base_url,
+        "device_id": enrolled_id,
+        "device_token": token,
+        "protocol": "B",
+    })
     save_config(cfg)
-    print("enrolled OK. deviceId=%s (token saved to %s mode 600 — keep private)" % (data["deviceId"], CONFIG_PATH))
+    print("enrolled OK. deviceId=%s (token stored in %s)" % (enrolled_id, CONFIG_PATH))
+    print("next: python3 heartbeat.py")
     return 0
 
 
 def send_heartbeat(cfg, payload):
-    url = cfg["backend_url"].rstrip("/") + "/api/devices/heartbeat"
-    return http_post_json(url, payload, headers={"Authorization": "Bearer " + cfg["device_token"]})
+    url = validated_backend_url(cfg.get("backend_url") or "") + "/api/devices/heartbeat"
+    headers = {"Authorization": "Bearer " + cfg["device_token"]}
+    return http_json("POST", url, headers, payload)
 
 
 def main(argv):
-    if len(argv) > 1 and argv[1] == "enroll":
+    args = argv[1:]
+    if args and args[0] == "enroll":
         code = ""
         backend = ""
-        i = 2
-        while i < len(argv):
-            if argv[i] == "--code" and i + 1 < len(argv):
-                code = argv[i + 1]
+        i = 1
+        while i < len(args):
+            if args[i] == "--code" and i + 1 < len(args):
+                code = args[i + 1]
                 i += 2
-            elif argv[i] == "--backend-url" and i + 1 < len(argv):
-                backend = argv[i + 1]
+            elif args[i] == "--backend-url" and i + 1 < len(args):
+                backend = args[i + 1]
                 i += 2
             else:
                 i += 1
-        if not code:
-            print("usage: heartbeat.py enroll --code <16-hex dashboard code> [--backend-url URL]")
-            return 2
         return cmd_enroll(code, backend)
 
-    loop_secs = 0
-    if len(argv) > 2 and argv[1] == "--loop":
-        loop_secs = max(MIN_LOOP_SECS, int(argv[2]))
+    loop_secs = LOOP_SECS if "--loop" in args else 0
     cfg = load_config()
     while True:
         payload = collect_payload()
-        if cfg is None or not cfg.get("device_token") or not cfg.get("backend_url"):
-            print("[dry-run] no enrolled /sdcard/pdx_device.json — B payload would be:")
+        token = (cfg.get("device_token") or "").strip()
+        base_url = validated_backend_url(cfg.get("backend_url") or "")
+        if not token or not base_url:
+            print("[dry-run] not enrolled — protocol-B payload would be:")
             print(json.dumps(payload, indent=2))
             return 0
         status, body = send_heartbeat(cfg, payload)
-        print(f"[{time.strftime('%H:%M:%S')}] heartbeat HTTP {status}: {body[:200]}", flush=True)
+        stamp = time.strftime("%H:%M:%S")
+        if status == 429:
+            print(f"[{stamp}] heartbeat rate-limited (45s) — next cycle retries", flush=True)
+        elif 200 <= status < 300:
+            print(f"[{stamp}] heartbeat HTTP {status}: {body[:200]}", flush=True)
+        else:
+            print(f"[{stamp}] heartbeat failed HTTP {status}: {body[:200]}", flush=True)
         if loop_secs <= 0:
             return 0 if status == 200 else 1
-        if status == 429:
-            print("rate-limited (45s window) — backing off 2x interval", flush=True)
-            time.sleep(loop_secs * 2)
-        else:
-            time.sleep(loop_secs)
+        time.sleep(loop_secs)
 
 
 if __name__ == "__main__":
