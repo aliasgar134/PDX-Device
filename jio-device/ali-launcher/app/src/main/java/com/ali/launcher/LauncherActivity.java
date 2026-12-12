@@ -85,6 +85,7 @@ public class LauncherActivity extends Activity {
     private ScrollView settingsScroll;
     private String lastFocusedPkg;
     private Bitmap wallpaperBitmap;
+    private Bitmap bundledLandscape;
     private int wallpaperAccent = ACCENT;
     private View wallpaperShade;
     private View ambientWash;
@@ -115,9 +116,10 @@ public class LauncherActivity extends Activity {
     }
     private int dp(float n) { return (int) (n * getResources().getDisplayMetrics().density + .5f); }
     private boolean motion() { return prefs.getBoolean("motion", true); }
-    // 0 = one-screen Deck, 1 = category Rails, 2 = larger-art Cinema rails.
+    // 0 = Deck, 1 = category Rails, 2 = Cinema, 3 = scenic Landscape.
     private int layoutMode() {
-        return Math.floorMod(prefs.getInt("layout_mode", prefs.getBoolean("deck_layout", true) ? 0 : 1), 3);
+        int previous = prefs.contains("deck_layout") ? (prefs.getBoolean("deck_layout", true) ? 0 : 1) : 3;
+        return Math.floorMod(prefs.getInt("layout_mode", previous), 4);
     }
     private int scene() { return Math.floorMod(prefs.getInt("scene", 0), SCENES.length); }
     private int accent() { return prefs.getBoolean("adaptive", true) ? wallpaperAccent : ACCENT; }
@@ -152,6 +154,7 @@ public class LauncherActivity extends Activity {
         readCatalogCache();
         showHome(); // cached labels render at once; PackageManager discovery never blocks onCreate
         ui.post(tick);
+        loadBundledLandscape();
         discoverAsync();
         loadWallpaper();
     }
@@ -263,12 +266,26 @@ public class LauncherActivity extends Activity {
         wallpaperView = new ImageView(this);
         wallpaperView.setScaleType(ImageView.ScaleType.CENTER_CROP);
         if (wallpaperBitmap != null && !wallpaperBitmap.isRecycled()) wallpaperView.setImageBitmap(wallpaperBitmap);
+        else if (layoutMode() == 3 && bundledLandscape != null) wallpaperView.setImageBitmap(bundledLandscape);
         root.addView(wallpaperView, new FrameLayout.LayoutParams(-1, -1));
         ambientWash = new View(this); ambientWash.setAlpha(0f);
         root.addView(ambientWash, new FrameLayout.LayoutParams(-1, -1));
         wallpaperShade = new View(this);
         applyWallpaperShade();
         root.addView(wallpaperShade, new FrameLayout.LayoutParams(-1, -1));
+    }
+    private void loadBundledLandscape() {
+        loader.execute(() -> {
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inScaled = false; // don't upscale the bundled photo for TV density
+            Bitmap decoded = BitmapFactory.decodeResource(getResources(), R.drawable.ali_landscape, options);
+            ui.post(() -> {
+                if (isDestroyed()) { if (decoded != null) decoded.recycle(); return; }
+                bundledLandscape = decoded;
+                if (layoutMode() == 3 && wallpaperBitmap == null && wallpaperView != null)
+                    wallpaperView.setImageBitmap(decoded);
+            });
+        });
     }
     private void loadWallpaper() {
         String stored = prefs.getString("wallpaper_uri", "");
@@ -352,6 +369,11 @@ public class LauncherActivity extends Activity {
         pad(top, 56, 12, 56, 12);
         top.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0xFF0B1A29, 0xF00B1A29}));
+        if (layoutMode() == 3) {
+            buildLandscape(body);
+            attachHome(body, top);
+            return;
+        }
         if (layoutMode() == 0) {
             buildDeck(body);
             attachHome(body, top);
@@ -430,6 +452,86 @@ public class LauncherActivity extends Activity {
             }
         }
         return null;
+    }
+    private void buildLandscape(LinearLayout body) {
+        // The image gets its own stage; controls stay in the lower half of a 540dp TV.
+        FrameLayout stage = new FrameLayout(this);
+        LinearLayout.LayoutParams stageLp = new LinearLayout.LayoutParams(-1, dp(176));
+        stageLp.topMargin = dp(8); body.addView(stage, stageLp);
+        LinearLayout caption = column();
+        TextView greeting = text("YOUR SPACE", 14, WHITE); greeting.setLetterSpacing(.18f);
+        caption.addView(greeting);
+        TextView date = text(new SimpleDateFormat("EEEE  ·  d MMMM", Locale.getDefault()).format(new Date()), 22, WHITE);
+        caption.addView(date);
+        FrameLayout.LayoutParams captionLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.LEFT);
+        captionLp.topMargin = dp(22); stage.addView(caption, captionLp);
+        LinearLayout panel = column(); pad(panel, 20, 16, 20, 14);
+        panel.setBackground(shape(0xA51A2943, 18, 0x88FFFFFF));
+        TextView panelTitle = text("ALI  /  QUICK ACCESS", 14, WHITE);
+        panelTitle.setLetterSpacing(.08f); panel.addView(panelTitle);
+        panel.addView(text("Your apps. Your wallpaper. No ads.", 16, WHITE));
+        TextView settings = action("PERSONALIZE  ›", this::showSettings);
+        LinearLayout.LayoutParams settingsLp = new LinearLayout.LayoutParams(-2, dp(44));
+        settingsLp.topMargin = dp(8); panel.addView(settings, settingsLp);
+        FrameLayout.LayoutParams panelLp = new FrameLayout.LayoutParams(dp(310), -2, Gravity.TOP | Gravity.RIGHT);
+        panelLp.topMargin = dp(16); stage.addView(panel, panelLp);
+        List<App> picks = new ArrayList<>(); Set<String> seen = new HashSet<>();
+        for (App app : selected("favorites")) if (seen.add(app.pkg)) picks.add(app);
+        for (App app : selected("recent")) if (seen.add(app.pkg)) picks.add(app);
+        for (Object[] row : ROWS) for (String pkg : (String[]) row[1]) {
+            App app = apps.get(pkg);
+            if (app != null && !hidden(pkg) && seen.add(pkg)) picks.add(app);
+        }
+        if (picks.isEmpty()) for (App app : apps.values()) if (!hidden(app.pkg)) {
+            picks.add(app); if (picks.size() == 8) break;
+        }
+        if (!picks.isEmpty()) addLandscapeRow(body, "QUICK LAUNCH", picks);
+        List<App> all = new ArrayList<>();
+        for (App app : apps.values()) if (!hidden(app.pkg)) all.add(app);
+        all.sort(Comparator.comparing(a -> displayName(a).toLowerCase(Locale.ROOT)));
+        if (!all.isEmpty()) addLandscapeRow(body, "ALL APPS  /  MORE IN THE DRAWER",
+                all.subList(0, Math.min(12, all.size())));
+        if (all.isEmpty()) body.addView(text(scanFailed ? "App scan failed. Return Home to retry."
+                : scanComplete ? "No launchable apps found." : "Finding your apps…", 18, WHITE));
+    }
+    private void addLandscapeRow(LinearLayout body, String title, List<App> entries) {
+        TextView heading = text(title, 15, WHITE); heading.setLetterSpacing(.12f);
+        body.addView(heading);
+        HorizontalScrollView rail = new HorizontalScrollView(this);
+        rail.setHorizontalScrollBarEnabled(false); rail.setClipChildren(false);
+        LinearLayout strip = new LinearLayout(this); strip.setClipChildren(false);
+        pad(strip, 8, 8, 12, 12);
+        for (App app : entries) {
+            View tile = landscapeCard(app);
+            View.OnFocusChangeListener original = tile.getOnFocusChangeListener();
+            tile.setOnFocusChangeListener((view, yes) -> {
+                original.onFocusChange(view, yes);
+                if (yes) rail.smoothScrollTo(Math.max(0, view.getLeft() - dp(48)), 0);
+            });
+            strip.addView(tile);
+        }
+        rail.addView(strip);
+        LinearLayout.LayoutParams railLp = new LinearLayout.LayoutParams(-1, dp(106));
+        body.addView(rail, railLp);
+        if ("QUICK LAUNCH".equals(title) && strip.getChildCount() > 0)
+            strip.post(() -> strip.getChildAt(0).requestFocus());
+    }
+    private View landscapeCard(App app) {
+        FrameLayout tile = new FrameLayout(this);
+        tile.setBackground(shape(0xA827203B, 12, 0)); tile.setFocusable(true); tile.setClickable(true);
+        tile.setTag(app.pkg);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(92), dp(82));
+        lp.rightMargin = dp(12); tile.setLayoutParams(lp);
+        ImageView icon = new ImageView(this); icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        FrameLayout.LayoutParams imageLp = new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        imageLp.topMargin = dp(5); tile.addView(icon, imageLp);
+        requestIcon(app, d -> { if (icon.getParent() != null) icon.setImageDrawable(d); });
+        TextView label = text(displayName(app), 12, WHITE); label.setGravity(Gravity.CENTER); label.setSingleLine(true);
+        pad(label, 4, 0, 4, 5); tile.addView(label, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        tile.setContentDescription(displayName(app) + ". Hold OK for actions");
+        focus(tile, app); tile.setOnClickListener(v -> launch(app));
+        tile.setOnLongClickListener(v -> { showAppActions(app); return true; });
+        return tile;
     }
     private void buildDeck(LinearLayout body) {
         List<App> order = new ArrayList<>(); Set<String> seen = new HashSet<>();
@@ -673,6 +775,7 @@ public class LauncherActivity extends Activity {
                 focusedTile = v;
                 lastFocusedPkg = app.pkg;
                 if (appColors.containsKey(app.pkg)) tintAmbient(appColors.get(app.pkg));
+                if (layoutMode() == 3) return;
                 if (layoutMode() == 0) {
                     if (focusStatus != null)
                         focusStatus.setText(displayName(app) + "  ·  OK to open  ·  Hold OK for app actions");
@@ -814,8 +917,8 @@ public class LauncherActivity extends Activity {
         body.addView(text("Make it yours", 38, WHITE));
         body.addView(text("Ali Launcher  /  personal controls", 17, MUTED));
         section(body, "LAYOUT");
-        body.addView(option("Home layout", new String[]{"Deck", "Rows", "Cinema"}[layoutMode()], () -> {
-            prefs.edit().putInt("layout_mode", (layoutMode() + 1) % 3).apply();
+        body.addView(option("Home layout", new String[]{"Deck", "Rows", "Cinema", "Landscape"}[layoutMode()], () -> {
+            prefs.edit().putInt("layout_mode", (layoutMode() + 1) % 4).apply();
             showHome(); showSettings();
         }));
         section(body, "APPEARANCE");
@@ -832,7 +935,7 @@ public class LauncherActivity extends Activity {
         }));
         body.addView(option("Clear wallpaper", "Built-in scene", () -> {
             prefs.edit().remove("wallpaper_uri").apply(); wallpaperBitmap = null; wallpaperAccent = ACCENT;
-            if (wallpaperView != null) wallpaperView.setImageDrawable(null);
+            if (wallpaperView != null) wallpaperView.setImageBitmap(layoutMode() == 3 ? bundledLandscape : null);
             showSettings();
         }));
         body.addView(option("Wallpaper brightness", new String[]{"Bright", "Balanced", "Dim"}[
@@ -895,7 +998,7 @@ public class LauncherActivity extends Activity {
                 .setNegativeButton("Cancel", null).setPositiveButton("Reset", (d, which) -> {
                     prefs.edit().clear().apply(); wallpaperBitmap = null; wallpaperAccent = ACCENT;
                     applyWallpaperShade();
-                    if (wallpaperView != null) wallpaperView.setImageDrawable(null);
+                    if (wallpaperView != null) wallpaperView.setImageBitmap(layoutMode() == 3 ? bundledLandscape : null);
                     showSettings();
                 }).show()));
         settingsScroll = scroll(body);
