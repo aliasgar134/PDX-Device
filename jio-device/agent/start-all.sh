@@ -19,4 +19,8 @@ fi
 if ! curl -s -m 3 http://127.0.0.1:8000/ >/dev/null 2>&1; then
   (cd /sdcard && nohup python3 -m http.server 8000 >> /sdcard/pdx/http.log 2>&1 &)
 fi
+
+if ! pgrep -f "[c]ontrol_server.py" >/dev/null 2>&1; then
+  setsid python3 /sdcard/pdx/control_server.py >> /sdcard/pdx/control.log 2>&1 < /dev/null &
+fi
 echo START_ALL_DONE

@@ -54,7 +54,18 @@ repos before starting work. Owner relays summaries between sessions.
   UUID deviceKeys; 16-hex 10-min codes via `/api/devices/pair`).
 - **Session-2**: confirm phone agent processes on Redmi/Honor from the
   phone side; tell launcher session if phone pubkeys should be added
-  to the box for SSH (currently PC-key only).
+  to the box for SSH (currently PC-key only). Owner request 2026-12-13:
+  design the Redmi always-listening "Jarvis" wake-word loop (Termux,
+  battery-aware) → understand intent → WhatsApp compose/send + TV
+  actions. AliRemote app (`jio-device/phone-remote`) already implements
+  the tap-to-speak version (mic → WhatsApp wa.me compose / TV text /
+  SmartTube play); wake-word hands-free is the remaining piece.
+- **Launcher session**: AliRemote phone app built + box control server
+  (`jio-device/agent/control_server.py`, :8765, started by
+  `start-all.sh`, setsid) deployed and endpoint-tested from PC
+  (ping/health/apps/screenshot/keyevent all OK; labels via known-app
+  map). APK also served from the box at
+  `http://192.168.1.250:8000/pdx/AliRemote.apk` for phone install.
 - **Arena**: review merged `main` (`bcbc206`); next UI round is
   owner-led — propose via branch + screenshots, don't assume merge.
 - **Owner**: UI upgrades next on Arena design (see
