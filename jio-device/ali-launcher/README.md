@@ -4,6 +4,13 @@ Pure Java Android framework launcher; no runtime dependencies, ads, network or t
 
 ## Home
 
+The default **Deck** layout is inspired by Prism's one-screen hierarchy: a large
+last-used/favorite app tile, an app grid ending in All Apps, and a dock with
+All Apps, Wi-Fi, Android settings and Personalize. Settings can switch back
+to the curated **Rows** layout. This is our own Android-app UI; Prism's LG
+remote bridge and Home Assistant functions are not part of Ali.
+
+
 - Projectivy-inspired wallpaper-led home: optional local still-image wallpaper loaded off-thread (built-in scenes if unavailable), focus-driven hero with app title, banner (or icon fallback) and short crossfade; 16:9 cards with artwork, labels, focus outline and inexpensive property-animation lift.
 - Curated editable `ROWS` constant near the top of `LauncherActivity.java`; Favorites, Recently opened rows from actual local launches, and an All Apps preview rail. Hold OK on a card for Open, Favorite, Hide and Android App Info actions. Settings can hide and reorder curated rows at runtime. Create your own categories, choose and reorder apps within each row, move the categories, hide them or delete them without uninstalling anything. Per-app shortcuts can be renamed locally (the real package and app are unchanged).
 - Separate adaptive-column searchable All Apps drawer; Settings → Manage hidden apps. Hidden apps remain installed. Search supports keyboard input; D-pad/Enter and mouse activate native focusable tiles.

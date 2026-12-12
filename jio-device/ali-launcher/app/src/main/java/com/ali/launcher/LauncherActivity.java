@@ -13,6 +13,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -262,6 +263,11 @@ public class LauncherActivity extends Activity {
         pad(top, 56, 12, 56, 12);
         top.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0xFF0B1A29, 0xF00B1A29}));
+        if (prefs.getBoolean("deck_layout", true)) {
+            buildDeck(body);
+            attachHome(body, top);
+            return;
+        }
         hero = new FrameLayout(this); hero.setBackground(shape(0x4411293B, 24, 0)); hero.setClipToOutline(true);
         LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-1, dp(230)); hp.topMargin = dp(20); hp.bottomMargin = dp(20);
         body.addView(hero, hp);
@@ -307,13 +313,109 @@ public class LauncherActivity extends Activity {
             if (!all.isEmpty()) addRow(body, "All Apps  ·  Browse the full grid above",
                     all.subList(0, Math.min(12, all.size())));
         }
+        attachHome(body, top);
+    }
+    private void attachHome(LinearLayout body, LinearLayout top) {
         ScrollView homeScroll = scroll(body);
         FrameLayout.LayoutParams contentLp = new FrameLayout.LayoutParams(-1, -1);
         contentLp.topMargin = dp(72);
         root.addView(homeScroll, contentLp);
         root.addView(top, new FrameLayout.LayoutParams(-1, dp(72), Gravity.TOP));
-        // No focus until app list arrives: top navigation remains immediately usable.
-        if (focusedTile == null) top.post(() -> { if (top.getChildCount() > 1) top.getChildAt(1).requestFocus(); });
+        // Top navigation remains available even before discovery finishes.
+        if (focusedTile == null) top.post(() -> {
+            if (focusedTile == null && top.getChildCount() > 1) top.getChildAt(1).requestFocus();
+        });
+    }
+    private void buildDeck(LinearLayout body) {
+        List<App> order = new ArrayList<>(); Set<String> seen = new HashSet<>();
+        for (App app : selected("favorites")) if (seen.add(app.pkg)) order.add(app);
+        for (App app : selected("recent")) if (seen.add(app.pkg)) order.add(app);
+        for (App app : apps.values()) if (!hidden(app.pkg) && seen.add(app.pkg)) order.add(app);
+        int screenDp = (int) (getResources().getDisplayMetrics().widthPixels
+                / getResources().getDisplayMetrics().density);
+        int available = Math.max(560, screenDp - 112);
+        int heroWidth = Math.min(320, available * 35 / 100);
+        int cell = Math.max(92, (available - heroWidth - 12 - 48) / 4);
+        int deckHeight = Math.max(260, Math.min(328, cell * 2 + 12));
+        LinearLayout deck = new LinearLayout(this); deck.setClipChildren(false);
+        LinearLayout.LayoutParams deckLp = new LinearLayout.LayoutParams(-1, dp(deckHeight));
+        deckLp.topMargin = dp(20); body.addView(deck, deckLp);
+        hero = new FrameLayout(this); hero.setClipToOutline(true); hero.setBackground(shape(0xDD1A3548, 24, 0));
+        LinearLayout.LayoutParams heroLp = new LinearLayout.LayoutParams(dp(heroWidth), -1);
+        heroLp.rightMargin = dp(12); deck.addView(hero, heroLp);
+        heroArt = new ImageView(this); heroArt.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        FrameLayout.LayoutParams artLp = new FrameLayout.LayoutParams(dp(144), dp(144), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        artLp.topMargin = dp(28); hero.addView(heroArt, artLp);
+        View shade = new View(this);
+        shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x00102235, 0x99102235, 0xE6102235}));
+        hero.addView(shade, new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout heroCopy = column(); pad(heroCopy, 24, 0, 20, 24);
+        TextView overline = text("CONTINUE  /  YOUR SPACE", 13, accent()); heroCopy.addView(overline);
+        heroTitle = text(order.isEmpty() ? "Your apps" : displayName(order.get(0)), 30, WHITE);
+        heroTitle.setTypeface(null, 1); heroCopy.addView(heroTitle);
+        heroDetail = text("Press OK to open", 15, MUTED); heroCopy.addView(heroDetail);
+        hero.addView(heroCopy, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        if (!order.isEmpty()) {
+            App featured = order.get(0);
+            hero.setFocusable(true); hero.setClickable(true);
+            focus(hero, featured); hero.setOnClickListener(v -> launch(featured));
+            hero.setOnLongClickListener(v -> { showAppActions(featured); return true; });
+            requestArtwork(featured, d -> {
+                if (heroArt.getParent() != null) heroArt.setImageDrawable(d);
+            });
+        }
+        android.widget.GridLayout grid = new android.widget.GridLayout(this); grid.setColumnCount(4);
+        grid.setClipChildren(false); grid.setClipToPadding(false); deck.addView(grid);
+        for (int i = 0; i < 8; i++) {
+            App app = i < 7 && i + 1 < order.size() ? order.get(i + 1) : null;
+            View tile = i == 7 ? deckAction("▦", "All apps", () -> showDrawer(""))
+                    : app != null ? deckApp(app) : deckEmpty();
+            android.widget.GridLayout.LayoutParams params = new android.widget.GridLayout.LayoutParams();
+            params.width = dp(cell); params.height = dp((deckHeight - 12) / 2);
+            params.setMargins(0, 0, dp(12), dp(12)); grid.addView(tile, params);
+        }
+        LinearLayout dock = new LinearLayout(this); dock.setClipChildren(false);
+        LinearLayout.LayoutParams dockLp = new LinearLayout.LayoutParams(-1, dp(60));
+        dockLp.topMargin = dp(16); body.addView(dock, dockLp);
+        dock.addView(deckDock("ALL APPS", () -> showDrawer("")));
+        dock.addView(deckDock("WI-FI", () -> openShortcut("Wi-Fi", new Intent(Settings.ACTION_WIFI_SETTINGS))));
+        dock.addView(deckDock("ANDROID TV", () -> openShortcut("TV Settings", new Intent(Settings.ACTION_SETTINGS))));
+        dock.addView(deckDock("PERSONALIZE", this::showSettings));
+        if (order.isEmpty()) body.addView(text("Finding installed apps…", 18, MUTED));
+        else hero.post(hero::requestFocus);
+    }
+    private View deckEmpty() {
+        View v = new View(this); v.setBackground(shape(0x77233B4D, 20, 0)); return v;
+    }
+    private View deckDock(String title, Runnable click) {
+        TextView v = text(title, 16, WHITE); v.setGravity(Gravity.CENTER);
+        v.setBackground(shape(0xDD203747, 20, 0)); v.setFocusable(true); v.setClickable(true);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -1, 1);
+        lp.rightMargin = dp(12); v.setLayoutParams(lp);
+        focus(v, null); v.setOnClickListener(view -> click.run()); return v;
+    }
+    private View deckAction(String symbol, String title, Runnable click) {
+        LinearLayout tile = column(); tile.setGravity(Gravity.CENTER);
+        tile.setBackground(shape(0xDD253849, 20, 0)); tile.setFocusable(true); tile.setClickable(true);
+        TextView icon = text(symbol, 42, WHITE); icon.setGravity(Gravity.CENTER); tile.addView(icon);
+        TextView label = text(title, 16, WHITE); label.setGravity(Gravity.CENTER); tile.addView(label);
+        focus(tile, null); tile.setOnClickListener(v -> click.run()); return tile;
+    }
+    private View deckApp(App app) {
+        FrameLayout tile = new FrameLayout(this); tile.setBackground(shape(0xDD253849, 20, 0));
+        tile.setFocusable(true); tile.setClickable(true);
+        ImageView image = new ImageView(this); image.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(dp(78), dp(78), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        iconLp.topMargin = dp(12); tile.addView(image, iconLp);
+        requestArtwork(app, d -> { if (image.getParent() != null) image.setImageDrawable(d); });
+        TextView label = text(displayName(app), 16, WHITE); label.setGravity(Gravity.CENTER);
+        label.setMaxLines(2); pad(label, 8, 0, 8, 8);
+        tile.addView(label, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        tile.setContentDescription(displayName(app) + ". Hold OK for app actions");
+        focus(tile, app); tile.setOnClickListener(v -> launch(app));
+        tile.setOnLongClickListener(v -> { showAppActions(app); return true; });
+        return tile;
     }
     private TextView action(String label, Runnable run) {
         TextView b = text(label, 16, WHITE); b.setGravity(Gravity.CENTER);
@@ -398,13 +500,24 @@ public class LauncherActivity extends Activity {
             });
         });
     }
+    private LayerDrawable focusHalo() {
+        // Two inset strokes read as a soft halo at TV distance without bitmap blur.
+        int color = accent();
+        int aura = Color.argb(105, Color.red(color), Color.green(color), Color.blue(color));
+        GradientDrawable outer = shape(0x00000000, 18, aura);
+        outer.setStroke(dp(8), aura);
+        GradientDrawable inner = shape(0x00000000, 16, WHITE);
+        inner.setStroke(dp(2), WHITE);
+        LayerDrawable halo = new LayerDrawable(new Drawable[]{outer, inner});
+        halo.setLayerInset(1, dp(4), dp(4), dp(4), dp(4));
+        return halo;
+    }
     private void focus(View tile, App app) {
         tile.setOnFocusChangeListener((v, yes) -> {
             v.animate().cancel();
             v.setBackground(shape(yes ? 0xFF28475D : PANEL, 18, 0));
             // Foreground sits above the banner and scrim; a background border is obscured by artwork.
-            v.setForeground(yes ? shape(0x00000000, 16,
-                    prefs.getBoolean("outline", true) ? accent() : 0) : null);
+            v.setForeground(yes && prefs.getBoolean("outline", true) ? focusHalo() : null);
             v.setElevation(yes ? dp(14) : 0);
             if (motion()) v.animate().scaleX(yes ? 1.055f : 1f).scaleY(yes ? 1.055f : 1f)
                     .setDuration(yes ? speed() : speed() * 2 / 3).setInterpolator(yes ? new OvershootInterpolator(.6f) : new DecelerateInterpolator()).start();
@@ -539,6 +652,11 @@ public class LauncherActivity extends Activity {
         View back = action("‹  HOME", this::closeSettings); body.addView(back);
         body.addView(text("Make it yours", 38, WHITE));
         body.addView(text("Ali Launcher  /  personal controls", 17, MUTED));
+        section(body, "LAYOUT");
+        body.addView(option("Home layout", prefs.getBoolean("deck_layout", true) ? "Deck" : "Rows", () -> {
+            prefs.edit().putBoolean("deck_layout", !prefs.getBoolean("deck_layout", true)).apply();
+            showHome(); showSettings();
+        }));
         section(body, "APPEARANCE");
         body.addView(option("Motion", motion() ? "On" : "Off", () -> { prefs.edit().putBoolean("motion", !motion()).apply(); showSettings(); }));
         body.addView(option("Choose wallpaper", "Local picture", () -> {
