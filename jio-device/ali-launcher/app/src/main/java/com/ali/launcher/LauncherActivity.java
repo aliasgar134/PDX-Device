@@ -3,6 +3,10 @@ package com.ali.launcher;
 import android.app.Activity;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.net.Uri;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import java.io.InputStream;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -51,7 +55,8 @@ public class LauncherActivity extends Activity {
             {"Movies", new String[]{"org.smarttube.stable"}},
             {"Apps", new String[]{"com.termux", "com.swordfish.lemuroid"}},
     };
-    private static final int BG = 0xFF081320, PANEL = 0xFF17293A;
+    private static final int PANEL = 0xFF17293A;
+    private static final int PICK_WALLPAPER = 71;
     private static final int[][] SCENES = {
             {0xFF0C2B43, 0xFF081320}, {0xFF214657, 0xFF061C28}, {0xFF553A39, 0xFF1D1728}
     };
@@ -68,6 +73,8 @@ public class LauncherActivity extends Activity {
     private ImageView heroArt;
     private View focusedTile;
     private FrameLayout settingsOverlay;
+    private Bitmap wallpaperBitmap;
+    private ImageView wallpaperView;
     private String page = "home";
     private int generation;
     private final Runnable tick = new Runnable() {
@@ -111,6 +118,7 @@ public class LauncherActivity extends Activity {
         showHome(); // first frame has clock, hero and controls; discovery never blocks onCreate
         ui.post(tick);
         discoverAsync();
+        loadWallpaper();
     }
     @Override protected void onDestroy() {
         generation++; ui.removeCallbacks(tick); loader.shutdownNow(); super.onDestroy();
@@ -148,6 +156,59 @@ public class LauncherActivity extends Activity {
     }
     private void openPage(String next) {
         page = next; root.removeAllViews(); settingsOverlay = null; focusedTile = null;
+        wallpaperView = new ImageView(this);
+        wallpaperView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        if (wallpaperBitmap != null && !wallpaperBitmap.isRecycled()) wallpaperView.setImageBitmap(wallpaperBitmap);
+        root.addView(wallpaperView, new FrameLayout.LayoutParams(-1, -1));
+        View shade = new View(this);
+        shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xA0081422, 0x8B081422, 0xEF081422}));
+        root.addView(shade, new FrameLayout.LayoutParams(-1, -1));
+    }
+    private void loadWallpaper() {
+        String stored = prefs.getString("wallpaper_uri", "");
+        if (stored.isEmpty()) return;
+        loader.execute(() -> {
+            Bitmap result = null;
+            try {
+                Uri uri = Uri.parse(stored);
+                BitmapFactory.Options bounds = new BitmapFactory.Options(); bounds.inJustDecodeBounds = true;
+                try (InputStream stream = getContentResolver().openInputStream(uri)) {
+                    BitmapFactory.decodeStream(stream, null, bounds);
+                }
+                if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                    int sample = 1;
+                    while (bounds.outWidth / sample > 1920 || bounds.outHeight / sample > 1080) sample *= 2;
+                    BitmapFactory.Options options = new BitmapFactory.Options(); options.inSampleSize = sample;
+                    try (InputStream stream = getContentResolver().openInputStream(uri)) {
+                        result = BitmapFactory.decodeStream(stream, null, options);
+                    }
+                }
+            } catch (Exception ignored) { }
+            Bitmap decoded = result;
+            ui.post(() -> {
+                if (isDestroyed() || !stored.equals(prefs.getString("wallpaper_uri", ""))) {
+                    if (decoded != null) decoded.recycle(); return;
+                }
+                if (decoded == null) {
+                    Toast.makeText(this, "Wallpaper unavailable. Using built-in scene.", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                wallpaperBitmap = decoded;
+                if (wallpaperView != null) wallpaperView.setImageBitmap(decoded);
+            });
+        });
+    }
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != PICK_WALLPAPER || resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        try { getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION); }
+        catch (SecurityException e) {
+            Toast.makeText(this, "Cannot keep access to that picture", Toast.LENGTH_LONG).show(); return;
+        }
+        prefs.edit().putString("wallpaper_uri", uri.toString()).apply();
+        loadWallpaper();
     }
     private ScrollView scroll(LinearLayout content) {
         ScrollView s = new ScrollView(this); s.setFillViewport(true); s.setVerticalScrollBarEnabled(false);
@@ -167,11 +228,11 @@ public class LauncherActivity extends Activity {
         pad(top, 56, 12, 56, 12);
         top.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0xFF0B1A29, 0xF00B1A29}));
-        hero = new FrameLayout(this); hero.setBackground(new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR, SCENES[scene()])); hero.setClipToOutline(true);
+        hero = new FrameLayout(this); hero.setBackground(shape(0x4411293B, 24, 0)); hero.setClipToOutline(true);
         LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-1, dp(230)); hp.topMargin = dp(20); hp.bottomMargin = dp(20);
         body.addView(hero, hp);
         heroArt = new ImageView(this); heroArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        heroArt.setAlpha(.72f);
         hero.addView(heroArt, new FrameLayout.LayoutParams(-1, -1));
         View heroShade = new View(this);
         heroShade.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
@@ -199,6 +260,11 @@ public class LauncherActivity extends Activity {
                     if (!entries.isEmpty()) addRow(body, (String) row[0], entries);
                 }
             }
+            List<App> all = new ArrayList<>();
+            for (App app : apps.values()) if (!hidden(app.pkg)) all.add(app);
+            all.sort(Comparator.comparing(a -> a.label.toLowerCase(Locale.ROOT)));
+            if (!all.isEmpty()) addRow(body, "All Apps  ·  Browse the full grid above",
+                    all.subList(0, Math.min(12, all.size())));
         }
         ScrollView homeScroll = scroll(body);
         FrameLayout.LayoutParams contentLp = new FrameLayout.LayoutParams(-1, -1);
@@ -313,9 +379,9 @@ public class LauncherActivity extends Activity {
                     if (motion()) {
                         heroArt.animate().cancel(); heroArt.animate().alpha(0f).setDuration(100).withEndAction(() -> {
                             if (focusedTile != v || !"home".equals(page)) return;
-                            heroArt.setImageDrawable(image); heroArt.animate().alpha(1f).setDuration(220).start();
+                            heroArt.setImageDrawable(image); heroArt.animate().alpha(.72f).setDuration(220).start();
                         }).start();
-                    } else { heroArt.setAlpha(1f); heroArt.setImageDrawable(image); }
+                    } else { heroArt.setAlpha(.72f); heroArt.setImageDrawable(image); }
                 });
             }
         });
@@ -398,6 +464,21 @@ public class LauncherActivity extends Activity {
         body.addView(text("Ali Launcher  /  personal controls", 17, MUTED));
         section(body, "APPEARANCE");
         body.addView(option("Motion", motion() ? "On" : "Off", () -> { prefs.edit().putBoolean("motion", !motion()).apply(); showSettings(); }));
+        body.addView(option("Choose wallpaper", "Local picture", () -> {
+            try {
+                Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                pick.addCategory(Intent.CATEGORY_OPENABLE); pick.setType("image/*");
+                pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                startActivityForResult(pick, PICK_WALLPAPER);
+            } catch (Exception e) {
+                Toast.makeText(this, "No picture picker installed. Use built-in scenes.", Toast.LENGTH_LONG).show();
+            }
+        }));
+        body.addView(option("Clear wallpaper", "Built-in scene", () -> {
+            prefs.edit().remove("wallpaper_uri").apply(); wallpaperBitmap = null;
+            if (wallpaperView != null) wallpaperView.setImageDrawable(null);
+            showSettings();
+        }));
         body.addView(option("Scene", new String[]{"Midnight", "Ocean", "Dusk"}[scene()], () -> {
             prefs.edit().putInt("scene", (scene() + 1) % SCENES.length).apply();
             root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR, SCENES[scene()]));
@@ -435,7 +516,9 @@ public class LauncherActivity extends Activity {
         body.addView(option("Reset launcher preferences", "Reset", () -> new android.app.AlertDialog.Builder(this)
                 .setMessage("Reset favorites, recents, hidden apps and appearance?")
                 .setNegativeButton("Cancel", null).setPositiveButton("Reset", (d, which) -> {
-                    prefs.edit().clear().apply(); showSettings();
+                    prefs.edit().clear().apply(); wallpaperBitmap = null;
+                    if (wallpaperView != null) wallpaperView.setImageDrawable(null);
+                    showSettings();
                 }).show()));
         ScrollView settingsScroll = scroll(body);
         settingsScroll.setBackground(shape(0xFF112638, 24, ACCENT));
