@@ -4,7 +4,7 @@ Pure Java Android framework launcher: no runtime dependencies, ads, network, or 
 
 ## One home layout
 
-Ali now opens **only** the scenic Landscape home requested by the owner: a clean mountain/lake photo across the screen (or the owner's selected local picture), a quiet upper stage with clock and quick settings, and compact real-app icon rails in the lower half. No fabricated streaming tiles, LG status, or TV-frame image. The bundled image is decoded off-thread; the first frame uses a gradient until it is ready.
+Ali now opens **only** the scenic Landscape home requested by the owner: a clean mountain/lake photo across the screen (or the owner's selected local picture), a quiet upper stage with clock and a quick-access panel showing Android's actual network-validation state, and compact real-app icon rails in the lower half. No fabricated streaming tiles, LG status, or TV-frame image. The bundled image is decoded off-thread; the first frame uses a gradient until it is ready.
 
 - Quick Launch uses real favorites, recent launches, and the editable `ROWS` package list in `LauncherActivity.java`. All Apps shows a compact preview; the top action opens the full searchable drawer. User-created categories appear as further rails below when populated. Row visibility/order changes affect Quick Launch.
 - D-pad focus has explicit horizontal/vertical neighbors in the compact rails, a layered focus ring, lift and an optional subdued color wash. Keyboard typing on Home filters the drawer; Search opens it and Menu opens Settings. Mouse hover focuses an item, left click opens it, and right click/long OK opens its actions. Animations and smooth scrolling respect Ali's Motion setting.

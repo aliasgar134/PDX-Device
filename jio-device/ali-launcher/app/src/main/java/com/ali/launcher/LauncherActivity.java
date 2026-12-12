@@ -4,6 +4,9 @@ import android.app.Activity;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.net.Uri;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -78,7 +81,7 @@ public class LauncherActivity extends Activity {
     private SharedPreferences prefs;
     private FrameLayout root;
     private FrameLayout hero;
-    private TextView heroTitle, heroDetail, clock, focusStatus;
+    private TextView heroTitle, heroDetail, clock, focusStatus, networkView;
     private ImageView heroArt;
     private View focusedTile;
     private FrameLayout settingsOverlay;
@@ -102,6 +105,8 @@ public class LauncherActivity extends Activity {
     private boolean scanFailed;
     private final Runnable tick = new Runnable() {
         @Override public void run() {
+            if (networkView != null && networkView.getParent() != null)
+                networkView.setText(connectionLabel());
             if (clock != null) clock.setText(new SimpleDateFormat(
                     prefs.getBoolean("clock_24", false) ? "HH:mm" : "h:mm a",
                     Locale.getDefault()).format(new Date()));
@@ -117,6 +122,20 @@ public class LauncherActivity extends Activity {
         }
     }
     private int dp(float n) { return (int) (n * getResources().getDisplayMetrics().density + .5f); }
+    private String connectionLabel() {
+        try {
+            ConnectivityManager manager = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            if (manager == null) return "Network status unavailable";
+            Network active = manager.getActiveNetwork();
+            NetworkCapabilities capabilities = active == null ? null : manager.getNetworkCapabilities(active);
+            if (capabilities == null) return "Offline · check Wi-Fi";
+            String link = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ? "Ethernet"
+                    : capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ? "Wi-Fi"
+                    : "Network";
+            return link + (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    ? " · internet available" : " · internet not verified");
+        } catch (SecurityException e) { return "Network status unavailable"; }
+    }
     private boolean motion() { return prefs.getBoolean("motion", true); }
     // One home composition only: the supplied scenic, two-rail layout.
     private int layoutMode() { return 3; }
@@ -162,6 +181,7 @@ public class LauncherActivity extends Activity {
     }
     @Override protected void onResume() {
         super.onResume();
+        if (networkView != null && networkView.getParent() != null) networkView.setText(connectionLabel());
         if (initialResumePending) initialResumePending = false;
         else discoverAsync();
     }
@@ -469,7 +489,8 @@ public class LauncherActivity extends Activity {
         panel.setBackground(shape(0xA51A2943, 18, 0x88FFFFFF));
         TextView panelTitle = text("ALI  /  QUICK ACCESS", 14, WHITE);
         panelTitle.setLetterSpacing(.08f); panel.addView(panelTitle);
-        panel.addView(text("Your apps. Your wallpaper. No ads.", 16, WHITE));
+        networkView = text(connectionLabel(), 16, WHITE);
+        panel.addView(networkView);
         TextView settings = action("PERSONALIZE  ›", this::showSettings);
         LinearLayout.LayoutParams settingsLp = new LinearLayout.LayoutParams(-2, dp(44));
         settingsLp.topMargin = dp(8); panel.addView(settings, settingsLp);
