@@ -1,6 +1,6 @@
 # Ali Launcher — Android TV home (Jio JMSC200A)
 
-Pure Java Android framework launcher: no runtime dependencies, ads, network, or trackers. This checkout is **not built or TV-verified in this sandbox**; see [research and verification](RESEARCH_AND_VERIFICATION.md).
+Pure Java Android framework launcher: no runtime dependencies, ads, network, or trackers. Commit `9d6ca1b` has **partial real-TV evidence** on the JMSC200A (normal home, safe mode, initial D-pad navigation and launch); the owner-held build/install flow and remaining test gaps are documented in [research and verification](RESEARCH_AND_VERIFICATION.md).
 
 ## One home layout
 
@@ -17,11 +17,12 @@ Requires JDK 17, Android SDK platform 34 / build-tools 34.0.0, PowerShell, and A
 
 ```powershell
 cd jio-device/ali-launcher
-./build-apk.ps1 -JdkRoot <jdk-17> -SdkRoot <android-sdk>
+# TV update: sign with the preserved owner keystore, never an ephemeral CI key.
+./build-apk.ps1 -JdkRoot <jdk-17> -SdkRoot <android-sdk> -KeystorePath <owner-held-v2.keystore>
 # AliLauncher-debug.apk
 ```
 
-**Check signing compatibility before updating the installed Ali APK.** This script uses a local debug key; `adb install -r` fails if the installed APK was signed with another key. Do not uninstall the existing launcher without considering loss of local preferences.
+A locally built APK signed with a different certificate cannot replace the installed launcher with `adb install -r`. Do not resolve that by uninstalling unless the owner explicitly accepts the consequences.
 
 ```sh
 adb install -r AliLauncher-debug.apk
