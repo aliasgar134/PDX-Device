@@ -334,10 +334,10 @@ public class LauncherActivity extends Activity {
         TextView label = text(app.label, compact ? 17 : 20, WHITE); label.setTypeface(null, 1);
         pad(label, 16, 0, 12, 12);
         FrameLayout.LayoutParams l = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM); tile.addView(label, l);
-        tile.setContentDescription(app.label + ". Long press for favorites");
+        tile.setContentDescription(app.label + ". Long press for app actions");
         focus(tile, app);
         tile.setOnClickListener(v -> launch(app));
-        tile.setOnLongClickListener(v -> { toggleFavorite(app.pkg); return true; });
+        tile.setOnLongClickListener(v -> { showAppActions(app); return true; });
         return tile;
     }
     private boolean isPortrait(Drawable d) {
@@ -381,7 +381,7 @@ public class LauncherActivity extends Activity {
             if (yes && app != null && "home".equals(page)) {
                 focusedTile = v;
                 heroTitle.setText(app.label);
-                heroDetail.setText("Press OK to open  ·  Hold OK to favorite");
+                heroDetail.setText("Press OK to open  ·  Hold OK for app actions");
                 requestArtwork(app, image -> {
                     if (focusedTile != v || !"home".equals(page)) return;
                     heroArt.setScaleType(isPortrait(image) ? ImageView.ScaleType.CENTER_INSIDE
@@ -401,6 +401,23 @@ public class LauncherActivity extends Activity {
         String value = prefs.getString(key, ""); List<App> result = new ArrayList<>();
         for (String pkg : value.split(",")) if (apps.containsKey(pkg) && !hidden(pkg)) result.add(apps.get(pkg));
         return result;
+    }
+    private void showAppActions(App app) {
+        boolean favorite = java.util.Arrays.asList(prefs.getString("favorites", "").split(",")).contains(app.pkg);
+        String[] choices = {"Open", favorite ? "Remove from Favorites" : "Add to Favorites",
+                "Hide from Home and All Apps", "Android app info"};
+        new android.app.AlertDialog.Builder(this).setTitle(app.label)
+                .setItems(choices, (dialog, which) -> {
+                    if (which == 0) launch(app);
+                    else if (which == 1) toggleFavorite(app.pkg);
+                    else if (which == 2) {
+                        Set<String> changed = new HashSet<>(prefs.getStringSet("hidden", Collections.emptySet()));
+                        changed.add(app.pkg); prefs.edit().putStringSet("hidden", changed).apply();
+                        Toast.makeText(this, app.label + " hidden. Restore it in Settings.", Toast.LENGTH_LONG).show();
+                        if ("home".equals(page)) showHome(); else showDrawer("");
+                    } else openShortcut("app info", new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:" + app.pkg)));
+                }).show();
     }
     private void toggleFavorite(String pkg) {
         String previous = prefs.getString("favorites", "");
@@ -631,6 +648,14 @@ public class LauncherActivity extends Activity {
                     showCategoryEditor(name);
                 }).show();
     }
+    private void moveMember(String name, String pkg, int step) {
+        List<String> members = categoryMembers(name); int at = members.indexOf(pkg);
+        if (at >= 0 && at + step >= 0 && at + step < members.size()) {
+            Collections.swap(members, at, at + step);
+            prefs.edit().putString("members_" + name, toJson(members)).apply();
+        }
+        showCategoryEditor(name);
+    }
     private void showCategoryEditor(String name) {
         int previousY = "category".equals(page) && categoryScroll != null ? categoryScroll.getScrollY() : 0;
         openPage("category");
@@ -639,12 +664,24 @@ public class LauncherActivity extends Activity {
         body.addView(text(name, 36, WHITE));
         body.addView(text("Select installed apps. The order below is the order on Home.", 17, MUTED));
         List<String> members = categoryMembers(name);
+        section(body, "IN THIS ROW");
+        if (members.isEmpty()) body.addView(text("No apps yet. Choose an app below.", 19, MUTED));
+        for (String pkg : members) {
+            App app = apps.get(pkg);
+            if (app == null) continue;
+            body.addView(option(app.label, "Remove", () -> {
+                List<String> changed = categoryMembers(name); changed.remove(pkg);
+                prefs.edit().putString("members_" + name, toJson(changed)).apply();
+                showCategoryEditor(name);
+            }));
+            body.addView(option("Move " + app.label, "Up", () -> moveMember(name, pkg, -1)));
+            body.addView(option("Move " + app.label, "Down", () -> moveMember(name, pkg, 1)));
+        }
+        section(body, "ADD INSTALLED APPS");
         List<App> sorted = new ArrayList<>(apps.values());
         sorted.sort(Comparator.comparing(a -> a.label.toLowerCase(Locale.ROOT)));
-        for (App app : sorted) body.addView(option(app.label,
-                members.contains(app.pkg) ? "Included" : "Add", () -> {
-            List<String> changed = categoryMembers(name);
-            if (!changed.remove(app.pkg)) changed.add(app.pkg);
+        for (App app : sorted) if (!members.contains(app.pkg)) body.addView(option(app.label, "Add", () -> {
+            List<String> changed = categoryMembers(name); changed.add(app.pkg);
             prefs.edit().putString("members_" + name, toJson(changed)).apply();
             showCategoryEditor(name);
         }));
