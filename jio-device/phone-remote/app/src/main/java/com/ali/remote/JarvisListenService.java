@@ -536,8 +536,10 @@ public class JarvisListenService extends Service {
         if (!question) return false;
         String now = new java.text.SimpleDateFormat("EEE d MMM yyyy, h:mm a", Locale.US)
                 .format(new java.util.Date());
-        String sys = "You are Jarvis, a helpful assistant on a home TV cluster. "
-                + "Answer concisely in at most two sentences. Now: " + now + ".";
+        String sys = "You are JARVIS: loyal, efficient and calm, the brain of a home cluster. "
+                + "The Jio STB (TV) plays apps, search and WhatsApp messages; the phones are local AI servers and your ears. "
+                + "Never invent facts or claim an action worked unless verified. "
+                + "Answer concisely in at most two sentences, in the user's language. Now: " + now + ".";
         for (String host : aiHosts()) {
             try {
                 String answer = chatCompletion(host, sys, command, 128, 0.3, false);
