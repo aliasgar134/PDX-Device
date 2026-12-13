@@ -66,6 +66,7 @@ public class JarvisListenService extends Service {
     private SpeechRecognizer recognizer;
     private boolean running = false;
     private boolean awaitingCommand = false;
+    private long awaitingSince = 0;
     private boolean beepedForUtterance = false;
 
     @Override
@@ -177,11 +178,17 @@ public class JarvisListenService extends Service {
             command = command.replaceFirst("^[,\\s]+", "");
             if (command.isEmpty()) {
                 awaitingCommand = true;
+                awaitingSince = System.currentTimeMillis();
                 wakeFeedback();
                 broadcastState("wake", "Jarvis heard — speak your command…");
                 return;
             }
         } else if (awaitingCommand) {
+            // Don't treat random speech minutes later as a command.
+            if (System.currentTimeMillis() - awaitingSince > 12000) {
+                awaitingCommand = false;
+                return;
+            }
             command = raw.trim();
         }
         if (command == null || command.isEmpty()) return;
@@ -190,15 +197,11 @@ public class JarvisListenService extends Service {
     }
 
     private void wakeFeedback() {
+        // Owner request 2026-12-13: no beeping sound. A short vibration is
+        // enough feedback and stays silent in a quiet room.
         try {
             Vibrator v = (Vibrator) getSystemService(VIBRATOR_SERVICE);
-            if (v != null) v.vibrate(VibrationEffect.createOneShot(60, VibrationEffect.DEFAULT_AMPLITUDE));
-        } catch (Exception ignored) {
-        }
-        try {
-            ToneGenerator tg = new ToneGenerator(AudioManager.STREAM_MUSIC, 70);
-            tg.startTone(ToneGenerator.TONE_PROP_BEEP, 140);
-            ui.postDelayed(tg::release, 300);
+            if (v != null) v.vibrate(VibrationEffect.createOneShot(45, VibrationEffect.DEFAULT_AMPLITUDE));
         } catch (Exception ignored) {
         }
     }
@@ -229,27 +232,35 @@ public class JarvisListenService extends Service {
     private void routeCommand(String command, String raw) {
         String low = command.toLowerCase(Locale.US);
         broadcastState("heard", "“" + raw + "”");
-        if (low.startsWith("whatsapp")) {
-            String rest = command.substring("whatsapp".length()).trim();
+
+        // WhatsApp: "whatsapp to Ali say reaching at 8" / "send to Ali hello"
+        if (low.startsWith("whatsapp") || low.startsWith("message ") || low.startsWith("send ")) {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                    "(?i)^(?:whatsapp|message|send)\\s+(?:to\\s+)?(.+?)\\s+say(?:ing)?\\s+(.+)$")
+                    .matcher(command);
             String name = "", msg = "";
-            String restLow = rest.toLowerCase(Locale.US);
-            int sayIdx = restLow.indexOf(" say ");
-            if (restLow.startsWith("to ") && sayIdx > 3) {
-                name = rest.substring(3, sayIdx).trim();
-                msg = rest.substring(sayIdx + 5).trim();
-            } else if (restLow.startsWith("to ")) {
-                String[] parts = rest.substring(3).trim().split("\\s+", 2);
-                if (parts.length == 2) {
-                    name = parts[0];
-                    msg = parts[1];
+            if (m.matches()) {
+                name = m.group(1).trim();
+                msg = m.group(2).trim();
+            } else {
+                m = java.util.regex.Pattern.compile(
+                        "(?i)^(?:whatsapp|message|send)\\s+to\\s+(\\S+)\\s+(.+)$").matcher(command);
+                if (!m.matches()) {
+                    m = java.util.regex.Pattern.compile(
+                            "(?i)^(?:whatsapp|message|send)\\s+(\\S+)\\s+(.+)$").matcher(command);
+                }
+                if (m.matches()) {
+                    name = m.group(1).trim();
+                    msg = m.group(2).trim();
                 }
             }
+            name = name.replaceFirst("(?i)\\s+on\\s+whatsapp$", "")
+                    .replaceAll("[,.]$", "").trim();
             if (name.isEmpty() || msg.isEmpty()) {
                 broadcastState("result", "Say: Jarvis WhatsApp to <name> say <message>");
                 return;
             }
-            final String fName = name;
-            final String fMsg = msg;
+            final String fName = name, fMsg = msg;
             bg.execute(() -> {
                 String number = "";
                 try {
@@ -261,27 +272,93 @@ public class JarvisListenService extends Service {
             });
             return;
         }
-        if (low.startsWith("play ") || low.contains("youtube")) {
-            String q = command.replaceFirst("(?i)^(play|youtube|search youtube)\\s+", "").trim();
-            httpGet("/launch?package=org.smarttube.stable");
-            broadcastState("result", "Playing on TV: " + q);
-            if (!q.isEmpty()) {
-                ui.postDelayed(() -> {
-                    try {
-                        httpGet("/text?q=" + URLEncoder.encode(q, "UTF-8"));
-                    } catch (Exception ignored) {
-                    }
-                }, 2500);
+
+        // Open an app on the TV (or WhatsApp on this phone).
+        if (low.startsWith("open ") || low.startsWith("launch ") || low.startsWith("start ")) {
+            String name = command.replaceFirst("(?i)^(open|launch|start)\\s+", "").trim()
+                    .replaceFirst("(?i)\\s+(app|on\\s+(the\\s+)?tv)$", "").trim();
+            if (name.isEmpty()) {
+                broadcastState("result", "Say: Jarvis open YouTube");
+                return;
+            }
+            if (name.toLowerCase(Locale.US).contains("whatsapp")) {
+                try {
+                    Intent wa = new Intent(Intent.ACTION_MAIN).setPackage("com.whatsapp");
+                    wa.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(wa);
+                    broadcastState("result", "Opening WhatsApp on the phone");
+                } catch (Exception e) {
+                    broadcastState("result", "WhatsApp isn't installed");
+                }
+                return;
+            }
+            try {
+                httpGet("/open?name=" + URLEncoder.encode(name, "UTF-8"));
+                broadcastState("result", "Opening " + name + " on the TV");
+            } catch (Exception e) {
+                broadcastState("result", "Encode failed");
             }
             return;
         }
-        try {
-            httpGet("/text?q=" + URLEncoder.encode(command, "UTF-8"));
-        } catch (Exception e) {
-            broadcastState("result", "Encode failed");
+
+        // TV keys.
+        String key = null;
+        if (low.matches("^(pause|stop|hold on)\\b.*")) key = "pause";
+        else if (low.matches("^(resume|continue|unpause|play)$")) key = "playpause";
+        else if (low.matches("^(next|next video|skip)\\b.*")) key = "next";
+        else if (low.matches("^(previous|prev|previous video|last video)\\b.*")) key = "previous";
+        else if (low.matches(".*\\b(volume up|louder|turn it up|turn up)\\b.*")) key = "volumeup";
+        else if (low.matches(".*\\b(volume down|quieter|turn it down|turn down|lower)\\b.*")) key = "volumedown";
+        else if (low.matches("^(mute|unmute|silence)\\b.*")) key = "mute";
+        else if (low.matches("^(home|go home|main screen)\\b.*")) key = "home";
+        else if (low.matches("^(back|go back)\\b.*")) key = "back";
+        else if (low.matches(".*\\b(sleep tv|turn off (the )?tv|tv off)\\b.*")) key = "sleep";
+        else if (low.matches(".*\\b(wake tv|turn on (the )?tv|tv on)\\b.*")) key = "wake";
+        if (key != null) {
+            // This box's ROM ignores KEYCODE_HOME, so launch the launcher.
+            httpGet("home".equals(key) ? "/open?name=launcher" : "/key?name=" + key);
+            broadcastState("result", "TV: " + key);
             return;
         }
-        broadcastState("result", "Typed on TV: " + command);
+
+        // Explicit typing into a focused TV field.
+        if (low.startsWith("type ") || low.startsWith("write ") || low.startsWith("enter ")) {
+            String text = command.replaceFirst("(?i)^(type|write|enter)\\s+", "").trim();
+            if (text.isEmpty()) {
+                broadcastState("result", "Say: Jarvis type hello world");
+                return;
+            }
+            try {
+                httpGet("/text?q=" + URLEncoder.encode(text, "UTF-8"));
+                broadcastState("result", "Typed on TV: " + text);
+            } catch (Exception e) {
+                broadcastState("result", "Encode failed");
+            }
+            return;
+        }
+
+        // YouTube / SmartTube search.
+        if (low.startsWith("play ") || low.startsWith("watch ") || low.startsWith("search ")
+                || low.startsWith("find ") || low.startsWith("youtube ")) {
+            String q = command.replaceFirst("(?i)^(play|watch|search|find|youtube)\\s+", "")
+                    .replaceFirst("(?i)\\s+on\\s+(youtube|smarttube|tv)$", "").trim();
+            if (q.isEmpty()) q = "trending videos";
+            try {
+                httpGet("/search?q=" + URLEncoder.encode(q, "UTF-8"));
+                broadcastState("result", "YouTube: " + q);
+            } catch (Exception e) {
+                broadcastState("result", "Encode failed");
+            }
+            return;
+        }
+
+        // Anything else searches YouTube instead of typing into nothing.
+        try {
+            httpGet("/search?q=" + URLEncoder.encode(command, "UTF-8"));
+            broadcastState("result", "YouTube: " + command);
+        } catch (Exception e) {
+            broadcastState("result", "Encode failed");
+        }
     }
 
     private void openWhatsApp(String name, String msg, String number) {

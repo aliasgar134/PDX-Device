@@ -82,7 +82,8 @@ public class MainActivity extends Activity {
     private static final int C_BLUE = Color.parseColor("#2F6BEA");
 
     private static final int REQ_SPEECH = 2001;
-    private static final int REQ_PERM = 2002;
+    private static final int REQ_PERM_MIC = 2002;
+    private static final int REQ_PERM_CONTACTS = 2003;
     private static final int REQ_PICK_APK = 1001;
     private static final int REQ_PICK_FILE = 1002;
     private static final int TV_W = 1920, TV_H = 1080;
@@ -114,7 +115,9 @@ public class MainActivity extends Activity {
     private TextView uploadState;
 
     private TextView jarvisTranscript, jarvisResult, listenToggle;
+    private EditText jarvisCmd;
     private boolean listenOn = false;
+    private boolean pendingOneShot = false;
 
     private final BroadcastReceiver jarvisStateReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context ctx, Intent intent) {
@@ -145,7 +148,8 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences("ali_remote", MODE_PRIVATE);
         vibrator = (Vibrator) getSystemService(VIBRATOR_SERVICE);
-        listenOn = prefs.getBoolean("alwaysListen", true);
+        // Opt-in: holding the mic all day should be the owner's choice.
+        listenOn = prefs.getBoolean("alwaysListen", false);
         try {
             IntentFilter f = new IntentFilter(JarvisListenService.ACTION_STATE);
             if (Build.VERSION.SDK_INT >= 33) {
@@ -258,8 +262,8 @@ public class MainActivity extends Activity {
         if (listenToggle == null) return;
         boolean running = isListenRunning();
         listenToggle.setText(running
-                ? "● Always listening for “Jarvis” — tap to stop"
-                : (listenOn ? "Always listen for “Jarvis” — tap to start" : "Always listen for “Jarvis”: OFF — tap to enable"));
+                ? "● Always listening — tap to stop"
+                : (listenOn ? "○ Always listen — tap to start" : "○ Always listen — OFF"));
         listenToggle.setTextColor(running ? C_ACCENT : C_TEXT);
     }
 
@@ -405,7 +409,7 @@ public class MainActivity extends Activity {
     }
 
     private void http(String method, String path, byte[] body, String ctype, Cb cb) {
-        boolean command = path.matches("/(keyevent|tap|swipe|text|media|power)\\b.*");
+        boolean command = path.matches("/(keyevent|tap|swipe|text|media|power|key|search|open|launch)\\b.*");
         (command ? bg : reads).execute(() -> {
             HttpURLConnection c = null;
             try {
@@ -1219,16 +1223,17 @@ public class MainActivity extends Activity {
         page.addView(section("Jarvis voice"));
         LinearLayout card = card();
         TextView desc = new TextView(this);
-        desc.setText("Tap the mic and say e.g.:\n• “Jarvis WhatsApp to Ali say reaching at 8”\n• “Jarvis play funny videos”\n• any other words are typed onto the TV");
+        desc.setText("Say it, or type it below:\n• “Jarvis play funny videos” — SmartTube search\n• “Jarvis open YouTube” · “Jarvis home” · “Jarvis pause”\n• “Jarvis WhatsApp to Ali say reaching at 8”\n• anything else searches YouTube");
         desc.setTextColor(C_SUB);
         desc.setTextSize(14);
         desc.setPadding(0, 0, 0, dp(12));
         card.addView(desc);
-        listenToggle = btn("Always listen for “Jarvis” — tap to enable", C_CARD2);
+        listenToggle = btn("○ Always listen — OFF", C_CARD2);
         LinearLayout.LayoutParams togLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(56));
-        togLp.bottomMargin = dp(12);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(54));
+        togLp.bottomMargin = dp(10);
         listenToggle.setLayoutParams(togLp);
+        listenToggle.setSingleLine(true);
         listenToggle.setOnClickListener(v -> {
             haptic();
             if (isListenRunning()) {
@@ -1240,7 +1245,7 @@ public class MainActivity extends Activity {
                 prefs.edit().putBoolean("alwaysListen", true).apply();
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                         != PackageManager.PERMISSION_GRANTED) {
-                    requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_PERM);
+                    requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_PERM_MIC);
                     toast("Allow microphone — listening starts right after");
                 } else {
                     startListenService();
@@ -1250,13 +1255,47 @@ public class MainActivity extends Activity {
         });
         card.addView(listenToggle);
 
-        TextView mic = btn("🎤 Tap & speak (one-shot)", C_BLUE);
+        TextView mic = btn("🎤 Tap & speak", C_BLUE);
         mic.setTextSize(18);
         LinearLayout.LayoutParams micLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(64));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(60));
         mic.setLayoutParams(micLp);
         mic.setOnClickListener(v -> startSpeech(null, true));
         card.addView(mic);
+
+        // Typed fallback: works in noisy rooms and proves the whole path
+        // without needing the mic (also the quickest way to test a command).
+        LinearLayout cmdRow = new LinearLayout(this);
+        cmdRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowLp.topMargin = dp(10);
+        cmdRow.setLayoutParams(rowLp);
+        jarvisCmd = new EditText(this);
+        jarvisCmd.setHint("Or type a command…");
+        jarvisCmd.setSingleLine(true);
+        jarvisCmd.setTextSize(15);
+        jarvisCmd.setTextColor(C_TEXT);
+        jarvisCmd.setHintTextColor(C_SUB);
+        jarvisCmd.setPadding(dp(14), 0, dp(14), 0);
+        jarvisCmd.setBackground(cardBg(C_CARD2, 16, 1));
+        LinearLayout.LayoutParams cmdLp = new LinearLayout.LayoutParams(0, dp(52), 1f);
+        jarvisCmd.setLayoutParams(cmdLp);
+        cmdRow.addView(jarvisCmd);
+        TextView go = btn("Send", C_BLUE);
+        LinearLayout.LayoutParams goLp = new LinearLayout.LayoutParams(dp(84), dp(52));
+        goLp.leftMargin = dp(8);
+        go.setLayoutParams(goLp);
+        go.setOnClickListener(v -> {
+            String text = jarvisCmd.getText().toString().trim();
+            if (text.isEmpty()) return;
+            jarvisCmd.setText("");
+            haptic();
+            routeJarvisText(text);
+        });
+        cmdRow.addView(go);
+        card.addView(cmdRow);
+
         jarvisTranscript = new TextView(this);
         Motion.type(jarvisTranscript, "Nothing heard yet");
         jarvisTranscript.setTextColor(C_TEXT);
@@ -1270,9 +1309,9 @@ public class MainActivity extends Activity {
         card.addView(jarvisResult);
         page.addView(card);
 
-        page.addView(section("About always-listening"));
+        page.addView(section("Commands"));
         TextView note = new TextView(this);
-        note.setText("Hands-free: turn ON “Always listen” above (mic permission), keep Ali Remote installed, and just say “Jarvis …” — a beep/vibration confirms the wake word, then speak the command (or say it in the same breath). It uses Android speech recognition in a foreground service (persistent notification, Stop action in the notification). WhatsApp opens ready-to-send (Android blocks silent auto-send); TV text needs a focused field on the TV. Future aligned path: Wyoming wake/STT services (PerJarvis milestone-1) hosted server-side.");
+        note.setText("Play / watch / search <words> — opens SmartTube search results on the TV.\nOpen <app> — YouTube, Termux, browser, games, launcher, settings.\nHome · back · pause · resume · next · previous · volume up/down · mute · sleep TV.\nType <words> — sends text to a focused field on the TV.\nWhatsApp to <name> say <message> — opens the chat ready to send (Android blocks silent auto-send).\n\nHands-free: turn on “Always listen”, say “Jarvis …” once, and the beep confirms the wake word. It uses Android speech recognition in a foreground service (persistent notification with Stop).");
         note.setTextColor(C_SUB);
         note.setTextSize(13);
         page.addView(note);
@@ -1281,9 +1320,13 @@ public class MainActivity extends Activity {
 
     private void startSpeech(EditText target, boolean jarvisMode) {
         haptic();
+        // The wake-word service and Google's one-shot recognizer can't share
+        // the mic; pause the service (onResume restarts it afterwards).
+        if (isListenRunning()) stopListenService();
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_PERM);
-            toast("Microphone permission needed for voice");
+            pendingOneShot = jarvisMode;
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_PERM_MIC);
+            toast("Allow microphone — the mic opens right after");
             return;
         }
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
@@ -1303,31 +1346,46 @@ public class MainActivity extends Activity {
     private boolean speechJarvis = false;
 
     private void routeJarvisText(String raw) {
-        Motion.type(jarvisTranscript, "“" + raw + "”");
-        String t = raw.trim();
-        String low = t.toLowerCase(Locale.US);
-        String stripped = low.replaceFirst("^\\s*jarvis\\s*,?\\s*", "").trim();
-        if (stripped.startsWith("whatsapp")) {
-            String rest = stripped.substring("whatsapp".length()).trim();
-            // patterns: "to <name> say <msg>" | "to <name> <msg>"
+        if (raw == null) return;
+        String heard = raw.trim();
+        if (heard.isEmpty()) return;
+        Motion.type(jarvisTranscript, "“" + heard + "”");
+        String cmd = heard.replaceFirst("(?i)^\\s*(?:hey\\s+|ok\\s+)?jarvis\\s*[,!.]?\\s*", "").trim();
+        if (cmd.isEmpty()) {
+            Motion.type(jarvisResult, "Say “Jarvis” + a command — e.g. “Jarvis play funny videos”.");
+            return;
+        }
+        String low = cmd.toLowerCase(Locale.US);
+
+        // WhatsApp: "whatsapp to Ali say reaching at 8" / "send to Ali hello"
+        if (low.startsWith("whatsapp") || low.startsWith("message ") || low.startsWith("send ")) {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                    "(?i)^(?:whatsapp|message|send)\\s+(?:to\\s+)?(.+?)\\s+say(?:ing)?\\s+(.+)$")
+                    .matcher(cmd);
             String name = "", msg = "";
-            int sayIdx = rest.indexOf(" say ");
-            if (rest.startsWith("to ") && sayIdx > 3) {
-                name = rest.substring(3, sayIdx).trim();
-                msg = t.substring(t.toLowerCase(Locale.US).indexOf("say ") + 4).trim();
-            } else if (rest.startsWith("to ")) {
-                String[] parts = rest.substring(3).trim().split("\\s+", 2);
-                if (parts.length == 2) {
-                    name = parts[0];
-                    msg = parts[1];
+            if (m.matches()) {
+                name = m.group(1).trim();
+                msg = m.group(2).trim();
+            } else {
+                m = java.util.regex.Pattern.compile(
+                        "(?i)^(?:whatsapp|message|send)\\s+to\\s+(\\S+)\\s+(.+)$").matcher(cmd);
+                if (!m.matches()) {
+                    m = java.util.regex.Pattern.compile(
+                            "(?i)^(?:whatsapp|message|send)\\s+(\\S+)\\s+(.+)$").matcher(cmd);
+                }
+                if (m.matches()) {
+                    name = m.group(1).trim();
+                    msg = m.group(2).trim();
                 }
             }
+            name = name.replaceFirst("(?i)\\s+on\\s+whatsapp$", "")
+                    .replaceAll("[,.]$", "").trim();
             if (name.isEmpty() || msg.isEmpty()) {
-                Motion.type(jarvisResult, "Say: Jarvis WhatsApp to <name> say <message>");
+                Motion.type(jarvisResult, "Say: “Jarvis WhatsApp to Ali say reaching at 8”.");
                 return;
             }
-            final String fName = name;
-            final String fMsg = msg;
+            final String fName = name, fMsg = msg;
+            Motion.type(jarvisResult, "Finding " + fName + " in contacts…");
             bg.execute(() -> {
                 String number = "";
                 try {
@@ -1335,48 +1393,134 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) {
                 }
                 final String num = number;
-                ui.post(() -> {
-                    try {
-                        if (!num.isEmpty()) {
-                            String digits = num.replaceAll("[^0-9]", "");
-                            Intent wa = new Intent(Intent.ACTION_VIEW,
-                                    Uri.parse("https://wa.me/" + digits + "?text="
-                                            + URLEncoder.encode(fMsg, "UTF-8")));
-                            startActivity(wa);
-                            Motion.type(jarvisResult, "WhatsApp opened for " + fName + " — tap Send there.");
-                        } else {
-                            Intent share = new Intent(Intent.ACTION_SEND);
-                            share.setType("text/plain");
-                            share.putExtra(Intent.EXTRA_TEXT, fMsg);
-                            share.setPackage("com.whatsapp");
-                            startActivity(share);
-                            Motion.type(jarvisResult, "Contact “" + fName + "” not found — pick the chat, message copied.");
-                        }
-                    } catch (Exception e) {
-                        Motion.type(jarvisResult, "WhatsApp open failed: " + e.getMessage());
-                    }
-                });
+                ui.post(() -> openWhatsApp(fName, fMsg, num));
             });
             return;
         }
-        if (stripped.startsWith("play ") || stripped.contains("youtube")) {
-            String q = stripped.replaceFirst("^(play|youtube|search youtube)\\s+", "").trim();
-            Motion.type(jarvisResult, "Playing on TV: " + q);
-            launchPkg("org.smarttube.stable");
-            ui.postDelayed(() -> {
-                if (!q.isEmpty()) sendText(q);
-            }, 2500);
+
+        // Open an app on the TV (WhatsApp opens on the phone).
+        if (low.startsWith("open ") || low.startsWith("launch ") || low.startsWith("start ")) {
+            String name = cmd.replaceFirst("(?i)^(open|launch|start)\\s+", "").trim()
+                    .replaceFirst("(?i)\\s+(app|on\\s+(the\\s+)?tv)$", "").trim();
+            if (name.isEmpty()) {
+                Motion.type(jarvisResult, "Say: “Jarvis open YouTube”.");
+                return;
+            }
+            if (name.toLowerCase(Locale.US).contains("whatsapp")) {
+                try {
+                    Intent wa = new Intent(Intent.ACTION_MAIN).setPackage("com.whatsapp");
+                    wa.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(wa);
+                    Motion.type(jarvisResult, "Opening WhatsApp on the phone…");
+                } catch (Exception e) {
+                    Motion.type(jarvisResult, "WhatsApp isn't installed on this phone.");
+                }
+                return;
+            }
+            final String fName = name;
+            Motion.type(jarvisResult, "Opening " + fName + " on the TV…");
+            try {
+                get("/open?name=" + URLEncoder.encode(fName, "UTF-8"), (c, b) -> {
+                    if (c == 200) Motion.type(jarvisResult, "Opened " + fName + " on the TV.");
+                    else Motion.type(jarvisResult, "TV: no app called “" + fName + "”.");
+                });
+            } catch (Exception e) {
+                Motion.type(jarvisResult, "Encode failed");
+            }
             return;
         }
-        if (!stripped.isEmpty()) {
-            Motion.type(jarvisResult, "Typing on TV…");
-            sendText(t);
+
+        // TV keys (checked before search so "play" alone means resume).
+        String key = null;
+        if (low.matches("^(pause|stop|hold on)\\b.*")) key = "pause";
+        else if (low.matches("^(resume|continue|unpause|play)$")) key = "playpause";
+        else if (low.matches("^(next|next video|skip)\\b.*")) key = "next";
+        else if (low.matches("^(previous|prev|previous video|last video)\\b.*")) key = "previous";
+        else if (low.matches(".*\\b(volume up|louder|turn it up|turn up)\\b.*")) key = "volumeup";
+        else if (low.matches(".*\\b(volume down|quieter|turn it down|turn down|lower)\\b.*")) key = "volumedown";
+        else if (low.matches("^(mute|unmute|silence)\\b.*")) key = "mute";
+        else if (low.matches("^(home|go home|main screen)\\b.*")) key = "home";
+        else if (low.matches("^(back|go back)\\b.*")) key = "back";
+        else if (low.matches(".*\\b(sleep tv|turn off (the )?tv|tv off)\\b.*")) key = "sleep";
+        else if (low.matches(".*\\b(wake tv|turn on (the )?tv|tv on)\\b.*")) key = "wake";
+        if (key != null) {
+            final String fKey = key;
+            Motion.type(jarvisResult, "TV: " + fKey);
+            // This box's ROM ignores KEYCODE_HOME, so launch the launcher.
+            String path = "home".equals(fKey)
+                    ? "/open?name=launcher"
+                    : "/key?name=" + fKey;
+            get(path, (c, b) -> {
+                if (c != 200) Motion.type(jarvisResult, "TV did not answer (" + c + ").");
+            });
+            return;
+        }
+
+        // Explicit typing into a focused TV field.
+        if (low.startsWith("type ") || low.startsWith("write ") || low.startsWith("enter ")) {
+            String text = cmd.replaceFirst("(?i)^(type|write|enter)\\s+", "").trim();
+            if (text.isEmpty()) {
+                Motion.type(jarvisResult, "Say: “Jarvis type hello world”.");
+                return;
+            }
+            Motion.type(jarvisResult, "Typing on TV: " + text);
+            sendText(text);
+            return;
+        }
+
+        // YouTube / SmartTube search.
+        if (low.startsWith("play ") || low.startsWith("watch ") || low.startsWith("search ")
+                || low.startsWith("find ") || low.startsWith("youtube ")) {
+            String q = cmd.replaceFirst("(?i)^(play|watch|search|find|youtube)\\s+", "")
+                    .replaceFirst("(?i)\\s+on\\s+(youtube|smarttube|tv)$", "").trim();
+            if (q.isEmpty()) {
+                searchYouTube("trending videos");
+            } else {
+                searchYouTube(q);
+            }
+            return;
+        }
+
+        // Anything else searches YouTube — much more useful than blind typing.
+        searchYouTube(cmd);
+    }
+
+    private void searchYouTube(String q) {
+        Motion.type(jarvisResult, "Searching YouTube: " + q);
+        try {
+            get("/search?q=" + URLEncoder.encode(q, "UTF-8"), (c, b) -> {
+                if (c != 200) Motion.type(jarvisResult, "TV search failed (" + c + ").");
+            });
+        } catch (Exception e) {
+            Motion.type(jarvisResult, "Encode failed");
+        }
+    }
+
+    private void openWhatsApp(String name, String msg, String number) {
+        try {
+            if (!number.isEmpty()) {
+                String digits = number.replaceAll("[^0-9]", "");
+                Intent wa = new Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://wa.me/" + digits + "?text="
+                                + URLEncoder.encode(msg, "UTF-8")));
+                startActivity(wa);
+                Motion.type(jarvisResult, "WhatsApp opened for " + name + " — tap Send there.");
+            } else {
+                Intent share = new Intent(Intent.ACTION_SEND);
+                share.setType("text/plain");
+                share.putExtra(Intent.EXTRA_TEXT, msg);
+                share.setPackage("com.whatsapp");
+                startActivity(share);
+                Motion.type(jarvisResult, "Contact “" + name + "” not found — pick the chat, message pre-filled.");
+            }
+        } catch (Exception e) {
+            Motion.type(jarvisResult, "WhatsApp open failed: " + e.getMessage());
         }
     }
 
     private String lookupContactNumber(String name) {
         if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.READ_CONTACTS}, REQ_PERM);
+            requestPermissions(new String[]{Manifest.permission.READ_CONTACTS}, REQ_PERM_CONTACTS);
             return "";
         }
         String number = "";
@@ -1414,9 +1558,24 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int req, String[] perms, int[] results) {
         super.onRequestPermissionsResult(req, perms, results);
-        if (req == REQ_PERM && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED
-                && listenOn) {
-            startListenService();
+        if (req == REQ_PERM_MIC) {
+            boolean granted = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
+            if (granted) {
+                if (listenOn) startListenService();
+                if (pendingOneShot) {
+                    pendingOneShot = false;
+                    startSpeech(null, true);
+                }
+            } else {
+                pendingOneShot = false;
+                listenOn = false;
+                prefs.edit().putBoolean("alwaysListen", false).apply();
+                toast("Microphone denied — allow it in Settings to use Jarvis");
+            }
+        } else if (req == REQ_PERM_CONTACTS) {
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+                toast("Contacts allowed — say the WhatsApp command again");
+            }
         }
         updateListenToggle();
         ui.removeCallbacks(statusLoop);

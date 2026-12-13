@@ -8,6 +8,7 @@ Allowlisted endpoints only (no arbitrary shell):
   GET /ping, /health, /nowplaying, /screenshot, /apps
   GET /keyevent?code=N, /media?code=N, /launch?package=X,
       /tap?x=&y=, /swipe?x1=&y1=&x2=&y2=&dur=, /text?q=
+  GET /search?q= (SmartTube search results), /open?name=, /key?name=
   GET /power?action=wake|sleep, /clean, /cast?url=, /castfile?path=
   POST /appaction  (form: action=launch|forcestop|uninstall&package=X)
   POST /upload?name=&dir=Download|Movies|Pictures|Music|pdx (&install=1)
@@ -65,6 +66,31 @@ def resolve_component(pkg):
             return lines[-1]
     return None
 
+
+APP_ALIASES = {
+    "youtube": "org.smarttube.stable",
+    "smarttube": "org.smarttube.stable",
+    "smart tube": "org.smarttube.stable",
+    "termux": "com.termux",
+    "terminal": "com.termux",
+    "browser": "com.duckduckgo.mobile.android",
+    "duckduckgo": "com.duckduckgo.mobile.android",
+    "games": "com.swordfish.lemuroid",
+    "lemuroid": "com.swordfish.lemuroid",
+    "launcher": "com.ali.launcher",
+    "home": "com.ali.launcher",
+    "play store": "com.android.vending",
+    "settings": "com.android.settings",
+}
+
+# Friendly TV keys -> Android keycodes.
+TV_KEYS = {
+    "home": 3, "back": 4, "up": 19, "down": 20, "left": 21, "right": 22,
+    "ok": 23, "center": 23, "enter": 66, "menu": 82, "search": 84,
+    "play": 126, "pause": 127, "playpause": 85, "next": 87, "previous": 88,
+    "volumeup": 24, "volumedown": 25, "mute": 164, "power": 26,
+    "wake": 224, "sleep": 223,
+}
 
 KNOWN_LABELS = {
     "org.smarttube.stable": "SmartTube",
@@ -188,11 +214,50 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"ok": rc == 0})
             if path == "/text":
                 text = self._q("q", "")[:200]
-                enc = "".join("%s" if c == " " else c for c in text if c.isalnum() or c in "@._-")
-                if not enc:
+                # `input text` types spaces as %s. The old filter dropped
+                # spaces entirely ("hello world" -> "helloworld"), which made
+                # every Jarvis typed command look broken (verified 2026-12-13).
+                enc = "".join("%s" if c == " " else c
+                              for c in text if c.isalnum() or c in "@._- ")
+                if not enc.replace("%s", "").strip():
                     return self._json(400, {"error": "empty text"})
                 rc, out = adb_shell(["input", "text", enc])
                 return self._json(200, {"ok": rc == 0, "sent": text})
+            if path == "/search":
+                q = self._q("q", "").strip()
+                if not q:
+                    return self._json(400, {"error": "empty query"})
+                url = ("https://www.youtube.com/results?search_query="
+                       + urllib.parse.quote(q))
+                rc, out = adb_shell(["am", "start", "-a",
+                                     "android.intent.action.VIEW", "-d", url,
+                                     "-p", "org.smarttube.stable", "-f", "0x10000000"])
+                ok = rc == 0 and "Error" not in out
+                return self._json(200 if ok else 502,
+                                  {"ok": ok, "query": q,
+                                   "out": out.strip()[:200]})
+            if path == "/open":
+                name = self._q("name", "").strip().lower()
+                pkg = APP_ALIASES.get(name)
+                if not pkg and PKG_RE.match(name):
+                    pkg = name
+                if not pkg and name == "settings":
+                    pkg = "com.android.settings"
+                if not pkg:
+                    return self._json(400, {"error": "unknown app: " + name,
+                                            "apps": sorted(APP_ALIASES)})
+                if pkg == "com.android.settings" and not resolve_component(pkg):
+                    pkg = "com.user.androidsettings"
+                return self._launch(pkg)
+            if path == "/key":
+                name = re.sub(r"[\s_\-]+", "", self._q("name", "").lower())
+                code = TV_KEYS.get(name)
+                if code is None:
+                    return self._json(400, {"error": "unknown key: " + name,
+                                            "keys": sorted(TV_KEYS)})
+                rc, out = adb_shell(["input", "keyevent", str(code)])
+                return self._json(200, {"ok": rc == 0, "key": name,
+                                        "code": code})
             if path == "/power":
                 act = self._q("action", "wake")
                 code = "26" if act == "wake" else "223"
