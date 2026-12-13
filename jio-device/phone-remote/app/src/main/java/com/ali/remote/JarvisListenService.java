@@ -12,7 +12,6 @@ import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.database.Cursor;
 import android.media.AudioManager;
-import android.media.ToneGenerator;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -44,7 +43,7 @@ import java.util.concurrent.Executors;
  * a microphone foreground service that loops the Android speech
  * recognizer and watches for the wake word "Jarvis".
  *  - "Jarvis <command>" in one utterance  -> executes immediately
- *  - "Jarvis" alone                        -> beep + next utterance is the command
+ *  - "Jarvis" alone                        -> vibrate + next utterance is the command
  * Commands route exactly like the in-app Jarvis tab:
  * WhatsApp compose (wa.me / share), SmartTube play, or TV text input
  * through the box control server.
@@ -67,13 +66,13 @@ public class JarvisListenService extends Service {
     private boolean running = false;
     private boolean awaitingCommand = false;
     private long awaitingSince = 0;
-    private boolean beepedForUtterance = false;
+    private boolean wakeHandledForUtterance = false;
 
     @Override
     public void onCreate() {
         super.onCreate();
         createChannel();
-        Notification n = buildNotification("Say “Jarvis …”");
+        Notification n = buildNotification("Say â€œJarvis â€¦â€");
         try {
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
@@ -95,7 +94,7 @@ public class JarvisListenService extends Service {
         if (!running) {
             running = true;
             startLoop();
-            broadcastState("listening", "Always listening — say “Jarvis …”");
+            broadcastState("listening", "Always listening â€” say â€œJarvis â€¦â€");
         }
         return START_STICKY;
     }
@@ -121,7 +120,7 @@ public class JarvisListenService extends Service {
         try {
             recognizer = SpeechRecognizer.createSpeechRecognizer(this);
             recognizer.setRecognitionListener(new RecognitionListener() {
-                @Override public void onReadyForSpeech(Bundle p) { beepedForUtterance = false; }
+                @Override public void onReadyForSpeech(Bundle p) { wakeHandledForUtterance = false; }
                 @Override public void onBeginningOfSpeech() { }
                 @Override public void onRmsChanged(float r) { }
                 @Override public void onBufferReceived(byte[] b) { }
@@ -131,9 +130,9 @@ public class JarvisListenService extends Service {
                 }
                 @Override public void onPartialResults(Bundle p) {
                     ArrayList<String> r = p.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    if (r != null && !r.isEmpty() && !beepedForUtterance
+                    if (r != null && !r.isEmpty() && !wakeHandledForUtterance
                             && r.get(0).toLowerCase(Locale.US).contains("jarvis")) {
-                        beepedForUtterance = true;
+                        wakeHandledForUtterance = true;
                         wakeFeedback();
                     }
                 }
@@ -180,7 +179,7 @@ public class JarvisListenService extends Service {
                 awaitingCommand = true;
                 awaitingSince = System.currentTimeMillis();
                 wakeFeedback();
-                broadcastState("wake", "Jarvis heard — speak your command…");
+                broadcastState("wake", "Jarvis heard â€” speak your commandâ€¦");
                 return;
             }
         } else if (awaitingCommand) {
@@ -231,7 +230,7 @@ public class JarvisListenService extends Service {
 
     private void routeCommand(String command, String raw) {
         String low = command.toLowerCase(Locale.US);
-        broadcastState("heard", "“" + raw + "”");
+        broadcastState("heard", "â€œ" + raw + "â€");
 
         // WhatsApp: "whatsapp to Ali say reaching at 8" / "send to Ali hello"
         if (low.startsWith("whatsapp") || low.startsWith("message ") || low.startsWith("send ")) {
@@ -369,7 +368,7 @@ public class JarvisListenService extends Service {
                         Uri.parse("https://wa.me/" + digits + "?text=" + URLEncoder.encode(msg, "UTF-8")));
                 wa.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(wa);
-                broadcastState("result", "WhatsApp opened for " + name + " — tap Send there.");
+                broadcastState("result", "WhatsApp opened for " + name + " â€” tap Send there.");
                 return;
             }
             Intent share = new Intent(Intent.ACTION_SEND);
@@ -378,7 +377,7 @@ public class JarvisListenService extends Service {
             share.setPackage("com.whatsapp");
             share.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(share);
-            broadcastState("result", "Contact “" + name + "” not found — pick the chat in WhatsApp.");
+            broadcastState("result", "Contact â€œ" + name + "â€ not found â€” pick the chat in WhatsApp.");
         } catch (Exception e) {
             broadcastState("result", "WhatsApp open failed: " + e.getMessage());
         }
@@ -440,3 +439,4 @@ public class JarvisListenService extends Service {
         Log.i(TAG, state + ": " + text);
     }
 }
+
