@@ -63,9 +63,9 @@ final class RemoteServer {
       service.setServiceName("AliOS-"+activePort);
       service.setServiceType("_alios._tcp.");
       service.setPort(activePort);
-      service.setAttribute("version","0.9.0".getBytes("UTF-8"));
-      service.setAttribute("port",String.valueOf(activePort).getBytes("UTF-8"));
-      service.setAttribute("pin-required","true".getBytes("UTF-8"));
+      service.setAttribute("version","0.9.0");
+      service.setAttribute("port",String.valueOf(activePort));
+      service.setAttribute("pin-required","true");
       nsdListener=new NsdManager.RegistrationListener(){
         public void onServiceRegistered(NsdServiceInfo info){android.util.Log.i("AliOS","LAN service advertised: "+info.getServiceName());if(!running)stopAdvertisement();}
         public void onRegistrationFailed(NsdServiceInfo info,int error){android.util.Log.w("AliOS","LAN service advertisement failed: "+error);}
