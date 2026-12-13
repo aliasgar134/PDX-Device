@@ -72,14 +72,14 @@ import java.util.concurrent.Executors;
  */
 public class MainActivity extends Activity {
 
-    private static final int C_BG = Color.parseColor("#000000");
-    private static final int C_CARD = Color.parseColor("#E61C1C1E");
-    private static final int C_CARD2 = Color.parseColor("#FF2C2C2E");
-    private static final int C_STROKE = Color.parseColor("#33FFFFFF");
-    private static final int C_TEXT = Color.parseColor("#F5F5F7");
-    private static final int C_SUB = Color.parseColor("#98989F");
-    private static final int C_ACCENT = Color.parseColor("#FF5C8A");
-    private static final int C_BLUE = Color.parseColor("#0A84FF");
+    private static final int C_BG = Color.parseColor("#070B14");
+    private static final int C_CARD = Color.parseColor("#FF111927");
+    private static final int C_CARD2 = Color.parseColor("#FF1B2638");
+    private static final int C_STROKE = Color.parseColor("#1FFFFFFF");
+    private static final int C_TEXT = Color.parseColor("#F2F5FA");
+    private static final int C_SUB = Color.parseColor("#93A3BB");
+    private static final int C_ACCENT = Color.parseColor("#86C5FF");
+    private static final int C_BLUE = Color.parseColor("#2F6BEA");
 
     private static final int REQ_SPEECH = 2001;
     private static final int REQ_PERM = 2002;
@@ -88,6 +88,8 @@ public class MainActivity extends Activity {
     private static final int TV_W = 1920, TV_H = 1080;
 
     private final ExecutorService bg = Executors.newSingleThreadExecutor();
+    private final ExecutorService reads = Executors.newFixedThreadPool(3);
+    private boolean shotBusy;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
     private Vibrator vibrator;
@@ -120,9 +122,9 @@ public class MainActivity extends Activity {
             String text = intent.getStringExtra("text");
             if (text == null) return;
             if ("heard".equals(state) && jarvisTranscript != null) {
-                jarvisTranscript.setText(text);
+                Motion.type(jarvisTranscript, text);
             } else if (jarvisResult != null) {
-                jarvisResult.setText(text);
+                Motion.type(jarvisResult, text);
             }
             updateListenToggle();
         }
@@ -156,7 +158,9 @@ public class MainActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(C_BG);
+        root.setBackground(new Motion.Aurora(C_BG));
+        getWindow().setStatusBarColor(Color.parseColor("#13213A"));
+        getWindow().setNavigationBarColor(C_BG);
 
         FrameLayout pages = new FrameLayout(this);
         pages.setLayoutParams(new LinearLayout.LayoutParams(
@@ -168,6 +172,13 @@ public class MainActivity extends Activity {
         pages.addView(mediaPage);
         pages.addView(jarvisPage);
         root.addView(pages);
+        Motion.fonts(root);
+
+        // sliding tab indicator
+        final View pill = new View(this);
+        pill.setBackground(cardBg(C_ACCENT, 3, 0));
+        root.addView(pill, new LinearLayout.LayoutParams(dp(40), dp(4)));
+        tabPill = pill;
 
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
@@ -197,12 +208,15 @@ public class MainActivity extends Activity {
             startListenService();
         }
         updateListenToggle();
+        ui.removeCallbacks(statusLoop);
+        ui.post(statusLoop); // keep the status pill truthful
     }
 
     @Override
     protected void onPause() {
         super.onPause();
-        liveView = false;
+        stopLive();
+        ui.removeCallbacks(statusLoop);
     }
 
     private void startListenService() {
@@ -214,6 +228,8 @@ public class MainActivity extends Activity {
             toast("Listen start failed: " + e.getMessage());
         }
         updateListenToggle();
+        ui.removeCallbacks(statusLoop);
+        ui.post(statusLoop); // keep the status pill truthful
     }
 
     private void stopListenService() {
@@ -222,6 +238,8 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
         updateListenToggle();
+        ui.removeCallbacks(statusLoop);
+        ui.post(statusLoop); // keep the status pill truthful
     }
 
     private boolean isListenRunning() {
@@ -262,7 +280,7 @@ public class MainActivity extends Activity {
             switchTab(1);
             toast("Link ready — tap Send to TV");
         } else {
-            if (jarvisTranscript != null) jarvisTranscript.setText(text);
+            if (jarvisTranscript != null) Motion.type(jarvisTranscript, text);
             switchTab(2);
             toast("Shared text received in Jarvis tab");
         }
@@ -276,9 +294,16 @@ public class MainActivity extends Activity {
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.RECTANGLE);
         d.setCornerRadius(dp(radiusDp));
-        d.setColor(fill);
+        // soft top-lit surface
+        d.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
+        d.setColors(new int[]{lift(fill), fill});
         if (strokePx > 0) d.setStroke(dp(1), C_STROKE);
         return d;
+    }
+
+    private int lift(int c) {
+        return Color.argb(Color.alpha(c), Math.min(255, Color.red(c) + 10),
+                Math.min(255, Color.green(c) + 10), Math.min(255, Color.blue(c) + 12));
     }
 
     private TextView btn(String label, int fill) {
@@ -287,22 +312,26 @@ public class MainActivity extends Activity {
         t.setTextColor(C_TEXT);
         t.setTextSize(16);
         t.setGravity(Gravity.CENTER);
-        t.setPadding(dp(14), dp(12), dp(14), dp(12));
-        t.setBackground(cardBg(fill, 16, 1));
+        t.setPadding(dp(14), dp(13), dp(14), dp(13));
+        t.setMinHeight(dp(50));
+        t.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        t.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x4486C5FF), cardBg(fill, 18, 1), null));
         t.setClickable(true);
+        Motion.press(t);
         return t;
     }
 
     private TextView section(String text) {
         TextView t = new TextView(this);
-        t.setText(text.toUpperCase(Locale.US));
-        t.setTextColor(C_ACCENT);
-        t.setTextSize(13);
-        t.getPaint().setLetterSpacing(0.15f);
+        t.setText(text);
+        t.setTextColor(C_TEXT);
+        t.setTextSize(18);
+        t.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(18);
-        lp.bottomMargin = dp(8);
+        lp.topMargin = dp(24);
+        lp.bottomMargin = dp(10);
         t.setLayoutParams(lp);
         return t;
     }
@@ -310,8 +339,8 @@ public class MainActivity extends Activity {
     private LinearLayout card() {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackground(cardBg(C_CARD, 20, 1));
-        int p = dp(16);
+        c.setBackground(cardBg(C_CARD, 24, 1));
+        int p = dp(18);
         c.setPadding(p, p, p, p);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -343,6 +372,8 @@ public class MainActivity extends Activity {
         ui.post(() -> Toast.makeText(MainActivity.this, msg, Toast.LENGTH_SHORT).show());
     }
 
+    private View tabPill;
+
     private void switchTab(int idx) {
         currentTab = idx;
         remotePage.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
@@ -351,7 +382,14 @@ public class MainActivity extends Activity {
         for (int i = 0; i < 3; i++) {
             tabBtns[i].setTextColor(i == idx ? C_ACCENT : C_SUB);
         }
-        if (idx != 0) liveView = false;
+        if (idx != 0) stopLive();
+        final View shown = idx == 0 ? remotePage : idx == 1 ? mediaPage : jarvisPage;
+        Motion.stagger(shown);
+        tabPill.post(() -> {
+            float w = ((View) tabPill.getParent()).getWidth() / 3f;
+            tabPill.animate().translationX(w * idx + (w - tabPill.getWidth()) / 2f).setDuration(380)
+                    .setInterpolator(new android.view.animation.OvershootInterpolator(1.1f)).start();
+        });
     }
 
     // ------------------------------------------------------------------- http
@@ -367,7 +405,8 @@ public class MainActivity extends Activity {
     }
 
     private void http(String method, String path, byte[] body, String ctype, Cb cb) {
-        bg.execute(() -> {
+        boolean command = path.matches("/(keyevent|tap|swipe|text|media|power)\\b.*");
+        (command ? bg : reads).execute(() -> {
             HttpURLConnection c = null;
             try {
                 c = (HttpURLConnection) new URL(baseUrl() + path).openConnection();
@@ -437,27 +476,73 @@ public class MainActivity extends Activity {
         });
     }
 
+    private final Runnable statusLoop = new Runnable() {
+        @Override public void run() {
+            refreshStatus();
+            ui.postDelayed(this, 12000);
+        }
+    };
+
+    private void showStatus(String text, String color) {
+        if (island == null) return;
+        island.setText(text);
+        island.setTextColor(Color.parseColor(color));
+    }
+
     private void refreshStatus() {
         get("/ping", (c, b) -> {
-            if (island != null) {
-                island.setText(c == 200 ? "● Box online" : "● Box unreachable");
-                island.setTextColor(c == 200 ? Color.parseColor("#30D158") : Color.parseColor("#FF453A"));
+            if (c != 200) {
+                showStatus("● Box unreachable", "#FF453A");
+                return;
             }
             get("/nowplaying", (c2, b2) -> {
-                if (c2 == 200 && island != null) {
+                String label = "";
+                if (c2 == 200) {
                     try {
-                        JSONObject o = new JSONObject(bodyStr(b2));
-                        String label = o.optString("label", "");
-                        if (!label.isEmpty()) island.setText("▶ " + label);
+                        label = new JSONObject(bodyStr(b2)).optString("label", "");
                     } catch (Exception ignored) {
                     }
                 }
+                showStatus(label.isEmpty() ? "● Box online" : "▶ " + label, "#30D158");
             });
         });
     }
 
+    /** Holding the button repeats the key, one request at a time. */
+    private void holdRepeat(View v, int code) {
+        v.setOnClickListener(x -> keyevent(code));
+        v.setOnLongClickListener(x -> {
+            final boolean[] busy = {false};
+            ui.post(new Runnable() {
+                @Override public void run() {
+                    if (!x.isPressed()) return;
+                    if (!busy[0]) {
+                        busy[0] = true;
+                        get("/keyevent?code=" + code, (c, b) -> busy[0] = false);
+                    }
+                    ui.postDelayed(this, 160);
+                }
+            });
+            return true;
+        });
+    }
+
+    private TextView liveButton;
+
+    private void stopLive() {
+        liveView = false;
+        ui.removeCallbacks(liveRunnable);
+        if (liveButton != null) {
+            liveButton.setText("Live view");
+            liveButton.setTextColor(C_TEXT);
+        }
+    }
+
     private void fetchScreenshot() {
+        if (shotBusy) return;
+        shotBusy = true;
         get("/screenshot", (c, b) -> {
+            shotBusy = false;
             if (c == 200 && b != null && b.length > 0) {
                 BitmapFactory.Options opts = new BitmapFactory.Options();
                 opts.inSampleSize = 2;
@@ -490,6 +575,8 @@ public class MainActivity extends Activity {
         title.setTextColor(C_TEXT);
         title.setTextSize(15);
         title.getPaint().setLetterSpacing(0.2f);
+        int hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
+        Motion.type(title, hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening");
         top.addView(title);
         island = new TextView(this);
         island.setText("● checking…");
@@ -498,6 +585,7 @@ public class MainActivity extends Activity {
         island.setGravity(Gravity.CENTER);
         island.setPadding(dp(16), dp(10), dp(16), dp(10));
         island.setBackground(cardBg(C_CARD2, 24, 1));
+        Motion.popOnChange(island);
         LinearLayout.LayoutParams isl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         isl.leftMargin = dp(16);
         island.setLayoutParams(isl);
@@ -530,6 +618,8 @@ public class MainActivity extends Activity {
         liveBtn.setOnClickListener(v -> {
             haptic();
             liveView = !liveView;
+            liveButton = liveBtn;
+            ui.removeCallbacks(liveRunnable);
             liveBtn.setText(liveView ? "Live view ON" : "Live view");
             liveBtn.setTextColor(liveView ? C_ACCENT : C_TEXT);
             if (liveView) {
@@ -618,7 +708,7 @@ public class MainActivity extends Activity {
         // Keyboard bridge
         page.addView(section("Type on TV"));
         tvText = new EditText(this);
-        tvText.setHint("Type here, then Send (TV keyboard/search field)");
+        Motion.typeHints(tvText, "Search for a movie…", "Type a password for the TV…", "Paste a link, then Send");
         tvText.setHintTextColor(C_SUB);
         tvText.setTextColor(C_TEXT);
         tvText.setSingleLine(true);
@@ -663,19 +753,10 @@ public class MainActivity extends Activity {
         box.setLayoutParams(boxLp);
 
         LinearLayout cardBox = card();
-        TextView up = btn("▲", C_CARD2);
-        TextView left = btn("◀", C_CARD2);
-        TextView ok = btn("OK", C_BLUE);
-        TextView right = btn("▶", C_CARD2);
-        TextView down = btn("▼", C_CARD2);
-        up.setOnClickListener(v -> keyevent(19));
-        down.setOnClickListener(v -> keyevent(20));
-        left.setOnClickListener(v -> keyevent(21));
-        right.setOnClickListener(v -> keyevent(22));
-        ok.setOnClickListener(v -> keyevent(66));
-        cardBox.addView(rowOf(emptySpace(), up, emptySpace()));
-        cardBox.addView(rowOf(left, ok, right));
-        cardBox.addView(rowOf(emptySpace(), down, emptySpace()));
+        cardBox.addView(new DpadView(this, (code, done) ->
+                get("/keyevent?code=" + code, (c, b) -> done.run())),
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
         box.addView(cardBox);
 
         TextView back = btn("Back", C_CARD2);
@@ -689,8 +770,8 @@ public class MainActivity extends Activity {
         TextView volDown = btn("Vol −", C_CARD2);
         TextView mute = btn("Mute", C_CARD2);
         TextView volUp = btn("Vol +", C_CARD2);
-        volDown.setOnClickListener(v -> keyevent(25));
-        volUp.setOnClickListener(v -> keyevent(24));
+        holdRepeat(volDown, 25);
+        holdRepeat(volUp, 24);
         mute.setOnClickListener(v -> keyevent(164));
         LinearLayout volRow = rowOf(volDown, mute, volUp);
         LinearLayout.LayoutParams volLp = new LinearLayout.LayoutParams(
@@ -743,8 +824,8 @@ public class MainActivity extends Activity {
         TextView x = btn("X", C_CARD2);
         TextView a = btn("A", C_BLUE);
         TextView bBtn = btn("B", C_CARD2);
-        y.setOnClickListener(v -> keyevent(19));
-        x.setOnClickListener(v -> keyevent(21));
+        holdRepeat(y, 19);
+        holdRepeat(x, 21);
         a.setOnClickListener(v -> keyevent(66));
         bBtn.setOnClickListener(v -> keyevent(4));
         pad.addView(rowOf(emptySpace(), y, emptySpace()));
@@ -755,8 +836,8 @@ public class MainActivity extends Activity {
         TextView l1 = btn("L1 Vol−", C_CARD2);
         TextView start = btn("Start", C_CARD2);
         TextView r1 = btn("R1 Vol+", C_CARD2);
-        l1.setOnClickListener(v -> keyevent(25));
-        r1.setOnClickListener(v -> keyevent(24));
+        holdRepeat(l1, 25);
+        holdRepeat(r1, 24);
         start.setOnClickListener(v -> keyevent(82));
         LinearLayout shRow = rowOf(l1, start, r1);
         LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(
@@ -922,6 +1003,22 @@ public class MainActivity extends Activity {
         return scroll;
     }
 
+    private RingView ramRing, storageRing;
+
+    private void showRings(long memFree, long memTotal, long stoFree, long stoTotal) {
+        if (ramRing == null) {
+            LinearLayout row = new LinearLayout(this);
+            ramRing = new RingView(this, "RAM used");
+            storageRing = new RingView(this, "Storage used");
+            row.addView(ramRing, new LinearLayout.LayoutParams(0, dp(140), 1));
+            row.addView(storageRing, new LinearLayout.LayoutParams(0, dp(140), 1));
+            ViewGroup parent = (ViewGroup) healthText.getParent();
+            parent.addView(row, parent.indexOfChild(healthText));
+        }
+        if (memTotal > 0) ramRing.set(1f - (float) memFree / memTotal);
+        if (stoTotal > 0) storageRing.set(1f - (float) stoFree / stoTotal);
+    }
+
     private void refreshHealth() {
         get("/health", (c, b) -> {
             if (c != 200) {
@@ -941,6 +1038,7 @@ public class MainActivity extends Activity {
                 sb.append("\nUptime: ").append(o.optLong("uptimeSec", 0) / 3600).append(" h");
                 sb.append("\nBox ADB: ").append(o.optBoolean("adbAuthorized", false) ? "authorized ✔" : "NOT authorized — tap Allow on TV");
                 healthText.setText(sb.toString());
+                showRings(memA, memT, stoF, stoT);
             } catch (Exception e) {
                 healthText.setText("Parse error");
             }
@@ -961,6 +1059,7 @@ public class MainActivity extends Activity {
 
     private void loadApps() {
         appsState.setText("Loading…");
+        Motion.pulse(appsState);
         get("/apps", (c, b) -> {
             appsList.removeAllViews();
             if (c != 200) {
@@ -1066,7 +1165,7 @@ public class MainActivity extends Activity {
     private void uploadUri(Uri uri, boolean installApk) {
         String name = queryName(uri);
         uploadState.setText("Pushing " + name + "…");
-        bg.execute(() -> {
+        reads.execute(() -> {
             HttpURLConnection c = null;
             try {
                 String path = "/upload?name=" + URLEncoder.encode(name, "UTF-8")
@@ -1159,7 +1258,7 @@ public class MainActivity extends Activity {
         mic.setOnClickListener(v -> startSpeech(null, true));
         card.addView(mic);
         jarvisTranscript = new TextView(this);
-        jarvisTranscript.setText("Nothing heard yet");
+        Motion.type(jarvisTranscript, "Nothing heard yet");
         jarvisTranscript.setTextColor(C_TEXT);
         jarvisTranscript.setTextSize(16);
         jarvisTranscript.setPadding(0, dp(14), 0, 0);
@@ -1204,7 +1303,7 @@ public class MainActivity extends Activity {
     private boolean speechJarvis = false;
 
     private void routeJarvisText(String raw) {
-        jarvisTranscript.setText("“" + raw + "”");
+        Motion.type(jarvisTranscript, "“" + raw + "”");
         String t = raw.trim();
         String low = t.toLowerCase(Locale.US);
         String stripped = low.replaceFirst("^\\s*jarvis\\s*,?\\s*", "").trim();
@@ -1224,7 +1323,7 @@ public class MainActivity extends Activity {
                 }
             }
             if (name.isEmpty() || msg.isEmpty()) {
-                jarvisResult.setText("Say: Jarvis WhatsApp to <name> say <message>");
+                Motion.type(jarvisResult, "Say: Jarvis WhatsApp to <name> say <message>");
                 return;
             }
             final String fName = name;
@@ -1244,17 +1343,17 @@ public class MainActivity extends Activity {
                                     Uri.parse("https://wa.me/" + digits + "?text="
                                             + URLEncoder.encode(fMsg, "UTF-8")));
                             startActivity(wa);
-                            jarvisResult.setText("WhatsApp opened for " + fName + " — tap Send there.");
+                            Motion.type(jarvisResult, "WhatsApp opened for " + fName + " — tap Send there.");
                         } else {
                             Intent share = new Intent(Intent.ACTION_SEND);
                             share.setType("text/plain");
                             share.putExtra(Intent.EXTRA_TEXT, fMsg);
                             share.setPackage("com.whatsapp");
                             startActivity(share);
-                            jarvisResult.setText("Contact “" + fName + "” not found — pick the chat, message copied.");
+                            Motion.type(jarvisResult, "Contact “" + fName + "” not found — pick the chat, message copied.");
                         }
                     } catch (Exception e) {
-                        jarvisResult.setText("WhatsApp open failed: " + e.getMessage());
+                        Motion.type(jarvisResult, "WhatsApp open failed: " + e.getMessage());
                     }
                 });
             });
@@ -1262,7 +1361,7 @@ public class MainActivity extends Activity {
         }
         if (stripped.startsWith("play ") || stripped.contains("youtube")) {
             String q = stripped.replaceFirst("^(play|youtube|search youtube)\\s+", "").trim();
-            jarvisResult.setText("Playing on TV: " + q);
+            Motion.type(jarvisResult, "Playing on TV: " + q);
             launchPkg("org.smarttube.stable");
             ui.postDelayed(() -> {
                 if (!q.isEmpty()) sendText(q);
@@ -1270,7 +1369,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (!stripped.isEmpty()) {
-            jarvisResult.setText("Typing on TV…");
+            Motion.type(jarvisResult, "Typing on TV…");
             sendText(t);
         }
     }
@@ -1320,6 +1419,8 @@ public class MainActivity extends Activity {
             startListenService();
         }
         updateListenToggle();
+        ui.removeCallbacks(statusLoop);
+        ui.post(statusLoop); // keep the status pill truthful
     }
 
     @Override
@@ -1329,6 +1430,7 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
         bg.shutdownNow();
+        reads.shutdownNow();
         super.onDestroy();
     }
 
@@ -1349,9 +1451,9 @@ public class MainActivity extends Activity {
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
             if (glowX >= 0) {
-                glowPaint.setColor(Color.parseColor("#33FF5C8A"));
+                glowPaint.setColor(Color.parseColor("#3386C5FF"));
                 canvas.drawCircle(glowX, glowY, dp(34), glowPaint);
-                glowPaint.setColor(Color.parseColor("#55FF5C8A"));
+                glowPaint.setColor(Color.parseColor("#5586C5FF"));
                 canvas.drawCircle(glowX, glowY, dp(16), glowPaint);
             }
             glowPaint.setColor(C_SUB);

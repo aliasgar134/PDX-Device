@@ -20,6 +20,7 @@ import re
 import subprocess
 import time
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOST = "0.0.0.0"
@@ -96,6 +97,18 @@ def app_version(pkg):
     rc, out = adb_shell(["dumpsys", "package", pkg], timeout=15)
     m = re.search(r"versionName=([^\s]+)", out)
     return m.group(1) if m else ""
+
+
+def app_info(pkg):
+    """Label and version from a single dumpsys call."""
+    rc, out = adb_shell(["dumpsys", "package", pkg], timeout=15)
+    ver = re.search(r"versionName=([^\s]+)", out)
+    lab = re.search(r"application-label='([^']*)'", out) or re.search(r"nonLocalizedLabel=([^\n]+)", out)
+    label = KNOWN_LABELS.get(pkg) or (lab.group(1).strip() if lab else "")
+    if not label or label == "null":
+        parts = [p for p in pkg.split(".") if p not in ("stable", "android", "com", "org", "stub")]
+        label = parts[-1].capitalize() if parts else pkg
+    return {"package": pkg, "label": label, "version": ver.group(1) if ver else ""}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -262,6 +275,9 @@ class Handler(BaseHTTPRequestHandler):
                     break
                 fh.write(chunk)
                 remaining -= len(chunk)
+        if remaining:
+            os.remove(dest)
+            return self._json(400, {"error": "upload interrupted"})
         result = {"ok": True, "path": dest, "bytes": n}
         if self._q("install") == "1" and name.lower().endswith(".apk"):
             rc, out = run_adb(["install", "-r", dest], timeout=300)
@@ -273,10 +289,9 @@ class Handler(BaseHTTPRequestHandler):
     def _apps(self):
         rc, out = adb_shell(["pm", "list", "packages", "-3"])
         pkgs = [ln.replace("package:", "").strip() for ln in out.splitlines() if ln.strip()]
-        apps = []
-        for pkg in pkgs[:60]:
-            if PKG_RE.match(pkg):
-                apps.append({"package": pkg, "label": app_label(pkg), "version": app_version(pkg)})
+        wanted = [p for p in pkgs[:60] if PKG_RE.match(p)]
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            apps = list(pool.map(app_info, wanted))
         return self._json(200, {"apps": apps})
 
     def _health(self):

@@ -71,12 +71,12 @@ public class LauncherActivity extends Activity {
             {"Movies", new String[]{"org.smarttube.stable"}},
             {"Apps", new String[]{"com.termux", "com.swordfish.lemuroid"}},
     };
-    private static final int PANEL = 0xFF17293A;
+    private static final int PANEL = 0xFF162235;
     private static final int PICK_WALLPAPER = 71;
     private static final int[][] SCENES = {
             {0xFF0C2B43, 0xFF081320}, {0xFF214657, 0xFF061C28}, {0xFF553A39, 0xFF1D1728}
     };
-    private static final int WHITE = 0xFFF4F6FA, MUTED = 0xFF9EB4CA, ACCENT = 0xFFA9DBFF;
+    private static final int WHITE = 0xFFF2F5FA, MUTED = 0xFF93A3BB, ACCENT = 0xFF86C5FF;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService loader = Executors.newSingleThreadExecutor();
     private final Map<String, App> apps = new LinkedHashMap<>();
@@ -130,6 +130,23 @@ public class LauncherActivity extends Activity {
             this.pkg = pkg; this.label = label; this.component = component;
         }
     }
+    private Comfort comfort;
+    private Parental parental;
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        return (comfort != null && comfort.consume(event)) || super.dispatchKeyEvent(event);
+    }
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        return (comfort != null && comfort.wake()) || super.dispatchTouchEvent(event);
+    }
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        return (comfort != null && comfort.wake()) || super.dispatchGenericMotionEvent(event);
+    }
+    @Override protected void onPause() {
+        super.onPause();
+        if (comfort != null) comfort.stop();
+    }
+
     private int dp(float n) { return (int) (n * getResources().getDisplayMetrics().density + .5f); }
     private String connectionLabel() {
         try {
@@ -149,7 +166,41 @@ public class LauncherActivity extends Activity {
     // One home composition only: the supplied scenic, two-rail layout.
     private int layoutMode() { return 3; }
     private int scene() { return Math.floorMod(prefs.getInt("scene", 0), SCENES.length); }
-    private int accent() { return prefs.getBoolean("adaptive", true) ? wallpaperAccent : ACCENT; }
+    private static final String[] THEME_NAMES = {"Auto", "Lavender", "Mint", "Rose", "Amber"};
+    private static final int[] THEME_COLORS = {0, 0xFFB7A6FF, 0xFF7FE3C3, 0xFFFF9DB8, 0xFFFFCB7A};
+    private int theme() { return Math.floorMod(prefs.getInt("theme", 0), THEME_NAMES.length); }
+    private int accent() {
+        if (theme() > 0) return THEME_COLORS[theme()];
+        return prefs.getBoolean("adaptive", true) ? wallpaperAccent : ACCENT;
+    }
+
+    private void addFolders(LinearLayout body) {
+        LinearLayout row = new LinearLayout(this);
+        boolean folders = prefs.getBoolean("folders", false);
+        if (folders) addFolders(body);
+        for (String category : categories()) {
+            if (folders) break;
+            if (!prefs.getBoolean("category_visible_" + category, true)) continue;
+            List<App> members = new ArrayList<>();
+            for (String pkg : categoryMembers(category))
+                if (apps.containsKey(pkg) && !hidden(pkg)) members.add(apps.get(pkg));
+            if (!members.isEmpty())
+                row.addView(action("▤  " + category + "  ·  " + members.size(), () -> openFolder(category, members)));
+        }
+        if (row.getChildCount() == 0) return;
+        android.widget.HorizontalScrollView scroller = new android.widget.HorizontalScrollView(this);
+        scroller.addView(row);
+        body.addView(scroller);
+    }
+
+    private void openFolder(String name, List<App> members) {
+        CharSequence[] names = new CharSequence[members.size()];
+        for (int i = 0; i < names.length; i++) names[i] = displayName(members.get(i));
+        new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(name)
+                .setItems(names, (dialog, i) -> launch(members.get(i)))
+                .show();
+    }
     private String displayName(App app) { return prefs.getString("alias_" + app.pkg, app.label); }
     private void applyWallpaperShade() {
         if (wallpaperShade == null) return;
@@ -162,13 +213,23 @@ public class LauncherActivity extends Activity {
     private int speed() { return prefs.getInt("speed", 0) == 0 ? 210 : 110; }
     private GradientDrawable shape(int color, int radius, int stroke) {
         GradientDrawable d = new GradientDrawable();
-        d.setColor(color); d.setCornerRadius(dp(radius));
-        if (stroke != 0) d.setStroke(dp(3), stroke);
+        d.setColor(color); d.setCornerRadius(dp(Math.round(radius * 1.2f)));
+        if (stroke != 0) d.setStroke(dp(2), stroke);
+        else if (Color.alpha(color) > 0x40) {
+            // soft top light and hairline edge give panels depth
+            int top = Color.argb(Color.alpha(color), Math.min(255, Color.red(color) + 14),
+                    Math.min(255, Color.green(color) + 14), Math.min(255, Color.blue(color) + 18));
+            d.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
+            d.setColors(new int[]{top, color});
+            d.setStroke(dp(1), 0x1FFFFFFF);
+        }
         return d;
     }
     private TextView text(String value, int size, int color) {
-        TextView t = new TextView(this); t.setText(value); t.setTextSize(size); t.setTextColor(color);
-        t.setEllipsize(TextUtils.TruncateAt.END); t.setMaxLines(2); return t;
+        TextView t = new TextView(this); t.setText(value); t.setTextSize(prefs.getBoolean("largeText", false) ? size * 1.2f : size); t.setTextColor(color);
+        t.setEllipsize(TextUtils.TruncateAt.END); t.setMaxLines(2);
+        if (size >= 16) t.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        return t;
     }
     private LinearLayout column() { LinearLayout l = new LinearLayout(this); l.setOrientation(1); return l; }
     private void pad(View v, int left, int top, int right, int bottom) { v.setPadding(dp(left), dp(top), dp(right), dp(bottom)); }
@@ -176,6 +237,8 @@ public class LauncherActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("ali_ui", MODE_PRIVATE);
+        parental = new Parental(this, prefs);
+        Motion.setFamily(prefs.getInt("font", 0) % 4);
         safeMode = getIntent() != null && getIntent().getBooleanExtra("ali_safe_mode", false);
         root = new FrameLayout(this) {
             @Override protected void dispatchDraw(Canvas canvas) {
@@ -192,6 +255,11 @@ public class LauncherActivity extends Activity {
         TextView boot = text(safeMode ? "ALI  /  SAFE HOME" : "ALI  /  LOADING HOME", 30, WHITE);
         boot.setGravity(Gravity.CENTER);
         root.addView(boot, new FrameLayout.LayoutParams(-1, -1));
+        Motion.fonts(root);
+        int edge = dp(16 * (prefs.getInt("edge", 0) % 3));
+        root.setPadding(edge, edge / 2, edge, edge / 2);
+        comfort = new Comfort(this, root, prefs);
+        Motion.type(boot, boot.getText());
         Log.i(TAG, "onCreate: safe=" + safeMode + ", fallback attached");
         if (safeMode) {
             // Diagnostic escape hatch: --ez ali_safe_mode true. No bitmap, overlay or app scan.
@@ -214,9 +282,11 @@ public class LauncherActivity extends Activity {
         }, 120);
     }
     @Override protected void onDestroy() {
+        if (comfort != null) comfort.destroy();
         generation++; artGeneration++; ui.removeCallbacks(tick); loader.shutdownNow(); super.onDestroy();
     }
     @Override protected void onResume() {
+        if (comfort != null) comfort.restartTimer();
         super.onResume();
         if (networkView != null && networkView.getParent() != null) networkView.setText(connectionLabel());
         if (initialResumePending) initialResumePending = false;
@@ -429,9 +499,9 @@ public class LauncherActivity extends Activity {
         top.addView(brand, new LinearLayout.LayoutParams(0, dp(48), 1));
         top.addView(action("ALL APPS  ›", () -> showDrawer("")));
         top.addView(action("SETTINGS  ⚙", this::showSettings));
-        top.addView(action("WI-FI  ◉", () -> openShortcut("Wi-Fi", new Intent(Settings.ACTION_WIFI_SETTINGS))));
-        clock = text("", 28, WHITE); clock.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        if (prefs.getBoolean("clock", true)) top.addView(clock, new LinearLayout.LayoutParams(dp(290), dp(48)));
+        top.addView(action("WI-FI  ◉", () -> parental.guard("Enter PIN for Wi-Fi", () -> openShortcut("Wi-Fi", new Intent(Settings.ACTION_WIFI_SETTINGS)))));
+        clock = text("", 28, WHITE); if (motion()) Motion.popOnChange(clock); clock.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        if (prefs.getBoolean("clock", true) && face() == 2) top.addView(clock, new LinearLayout.LayoutParams(dp(290), dp(48)));
         pad(top, 56, 12, 56, 12);
         top.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0xFF0B1A29, 0xF00B1A29}));
@@ -501,6 +571,7 @@ public class LauncherActivity extends Activity {
         contentLp.topMargin = dp(72);
         root.addView(homeScroll, contentLp);
         root.addView(top, new FrameLayout.LayoutParams(-1, dp(72), Gravity.TOP));
+        if (motion()) { Motion.stagger(body); Motion.stagger(top); }
         // Restore the actual card after app return/discovery; never jump to Apps accidentally.
         top.post(() -> {
             View restore = lastFocusedPkg == null ? null : findTagged(root, lastFocusedPkg);
@@ -523,25 +594,29 @@ public class LauncherActivity extends Activity {
         // The image gets its own stage; controls stay in the lower half of a 540dp TV.
         FrameLayout stage = new FrameLayout(this);
         LinearLayout.LayoutParams stageLp = new LinearLayout.LayoutParams(-1, dp(176));
-        stageLp.topMargin = dp(8); body.addView(stage, stageLp);
-        LinearLayout caption = column();
-        TextView greeting = text("YOUR SPACE", 14, WHITE); greeting.setLetterSpacing(.18f);
-        caption.addView(greeting);
-        dateView = text(new SimpleDateFormat("EEEE  ·  d MMMM", Locale.getDefault()).format(new Date()), 22, WHITE);
-        caption.addView(dateView);
-        FrameLayout.LayoutParams captionLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.LEFT);
-        captionLp.topMargin = dp(22); stage.addView(caption, captionLp);
-        LinearLayout panel = column(); pad(panel, 20, 16, 20, 14);
-        panel.setBackground(shape(0xA51A2943, 18, 0x88FFFFFF));
-        TextView panelTitle = text("ALI  /  QUICK ACCESS", 14, WHITE);
-        panelTitle.setLetterSpacing(.08f); panel.addView(panelTitle);
-        networkView = text(connectionLabel(), 16, WHITE);
-        panel.addView(networkView);
-        TextView settings = action("PERSONALIZE  ›", this::showSettings);
-        LinearLayout.LayoutParams settingsLp = new LinearLayout.LayoutParams(-2, dp(44));
-        settingsLp.topMargin = dp(8); panel.addView(settings, settingsLp);
-        FrameLayout.LayoutParams panelLp = new FrameLayout.LayoutParams(dp(310), -2, Gravity.TOP | Gravity.RIGHT);
-        panelLp.topMargin = dp(16); stage.addView(panel, panelLp);
+        stageLp.height = -2; stageLp.topMargin = dp(8); body.addView(stage, stageLp);
+        LinearLayout hero = column(); pad(hero, 8, 14, 8, 14);
+        int hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
+        TextView greeting = text(hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening", 46, WHITE);
+        greeting.setShadowLayer(dp(12), 0, dp(3), 0x99000000);
+        hero.addView(greeting);
+        dateView = text(new SimpleDateFormat("EEEE  ·  d MMMM", Locale.getDefault()).format(new Date()), 20, accent());
+        hero.addView(dateView);
+        LinearLayout dock = new LinearLayout(this); dock.setClipChildren(false); dock.setGravity(Gravity.CENTER_VERTICAL);
+        pad(dock, 10, 8, 16, 8);
+        dock.setBackground(shape(0xB3111927, 26, 0));
+        for (View button : new View[]{action("✦  Personalize", this::showSettings),
+                action(parental.hasPin() ? "🔒  Parental on" : "🔓  Parental", this::openParental)}) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(46));
+            lp.rightMargin = dp(8); dock.addView(button, lp);
+        }
+        networkView = text(connectionLabel(), 15, MUTED); dock.addView(networkView);
+        LinearLayout.LayoutParams dockLp = new LinearLayout.LayoutParams(-2, -2);
+        dockLp.topMargin = dp(16); hero.addView(dock, dockLp);
+        stage.addView(hero);
+        if (prefs.getBoolean("clock", true) && face() < 2)
+            stage.addView(new ClockView(this, face() == 1, prefs.getBoolean("clock_24", false), accent()),
+                    new FrameLayout.LayoutParams(dp(156), dp(156), Gravity.RIGHT | Gravity.CENTER_VERTICAL));
         List<App> picks = new ArrayList<>(); Set<String> seen = new HashSet<>();
         for (App app : selected("favorites")) if (seen.add(app.pkg)) picks.add(app);
         for (App app : selected("recent")) if (seen.add(app.pkg)) picks.add(app);
@@ -561,7 +636,10 @@ public class LauncherActivity extends Activity {
         all.sort(Comparator.comparing(a -> displayName(a).toLowerCase(Locale.ROOT)));
         if (!all.isEmpty()) addLandscapeRow(body, "ALL APPS  /  MORE IN THE DRAWER",
                 all.subList(0, Math.min(12, all.size())));
+        boolean folders = prefs.getBoolean("folders", false);
+        if (folders) addFolders(body);
         for (String category : categories()) {
+            if (folders) break;
             if (!prefs.getBoolean("category_visible_" + category, true)) continue;
             List<App> members = new ArrayList<>();
             for (String pkg : categoryMembers(category)) {
@@ -618,14 +696,32 @@ public class LauncherActivity extends Activity {
         FrameLayout tile = new FrameLayout(this);
         tile.setBackground(shape(0xA827203B, 12, 0)); tile.setFocusable(true); tile.setClickable(true);
         tile.setTag(app.pkg);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(104), dp(88));
-        lp.rightMargin = dp(12); tile.setLayoutParams(lp);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(172), dp(97));
+        tile.setClipToOutline(true);
+        lp.rightMargin = dp(16);
+        // each app gets its own poster colour behind the icon
+        float hue = Math.floorMod(app.pkg.hashCode(), 360);
+        GradientDrawable poster = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{
+                android.graphics.Color.HSVToColor(235, new float[]{hue, .58f, .62f}),
+                android.graphics.Color.HSVToColor(235, new float[]{(hue + 40) % 360, .70f, .24f})});
+        poster.setCornerRadius(dp(14));
+        View art = new View(this); art.setBackground(poster); tile.addView(art, new FrameLayout.LayoutParams(-1, -1)); tile.setLayoutParams(lp);
         ImageView icon = new ImageView(this); icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        FrameLayout.LayoutParams imageLp = new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        imageLp.topMargin = dp(5); tile.addView(icon, imageLp);
-        requestIcon(app, d -> { if (icon.getParent() != null) icon.setImageDrawable(d); });
-        TextView label = text(displayName(app), 14, WHITE); label.setGravity(Gravity.CENTER); label.setSingleLine(true);
-        pad(label, 4, 0, 4, 5); tile.addView(label, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        FrameLayout.LayoutParams imageLp = new FrameLayout.LayoutParams(dp(50), dp(50), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        imageLp.topMargin = dp(14); tile.addView(icon, imageLp);
+        TextView label = text(displayName(app), 13, WHITE); label.setGravity(Gravity.CENTER); label.setSingleLine(true);
+        pad(label, 8, 0, 8, 7); label.setShadowLayer(dp(4), 0, dp(1), 0xAA000000);
+        tile.addView(label, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        requestArtwork(app, d -> {
+            if (d == null || icon.getParent() == null) return;
+            Drawable copy = d.getConstantState() == null ? d : d.getConstantState().newDrawable();
+            if (copy.getIntrinsicWidth() > copy.getIntrinsicHeight() * 1.4f) {
+                icon.setLayoutParams(new FrameLayout.LayoutParams(-1, -1));
+                icon.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                label.setVisibility(View.GONE);
+            }
+            icon.setImageDrawable(copy);
+        });
         tile.setContentDescription(displayName(app) + ". Hold OK for actions");
         focus(tile, app); tile.setOnClickListener(v -> launch(app));
         tile.setOnLongClickListener(v -> { showAppActions(app); return true; });
@@ -687,7 +783,7 @@ public class LauncherActivity extends Activity {
         LinearLayout.LayoutParams dockLp = new LinearLayout.LayoutParams(-1, dp(60));
         dockLp.topMargin = dp(16); body.addView(dock, dockLp);
         dock.addView(deckDock("ALL APPS", () -> showDrawer("")));
-        dock.addView(deckDock("WI-FI", () -> openShortcut("Wi-Fi", new Intent(Settings.ACTION_WIFI_SETTINGS))));
+        dock.addView(deckDock("WI-FI", () -> parental.guard("Enter PIN for Wi-Fi", () -> openShortcut("Wi-Fi", new Intent(Settings.ACTION_WIFI_SETTINGS)))));
         dock.addView(deckDock("ANDROID TV", () -> openShortcut("TV Settings", new Intent(Settings.ACTION_SETTINGS))));
         dock.addView(deckDock("PERSONALIZE", this::showSettings));
         focusStatus = text(catalogCached ? "Checking installed apps…" : "Your apps, your space. No ads.", 17, MUTED);
@@ -867,12 +963,15 @@ public class LauncherActivity extends Activity {
         });
         tile.setOnFocusChangeListener((v, yes) -> {
             v.animate().cancel();
+            // finish any entrance animation the cancel interrupted
+            v.animate().setStartDelay(0); v.setAlpha(1); v.setTranslationY(0);
             int radius = layoutMode() == 3 ? 12 : 18;
-            v.setBackground(shape(yes ? (layoutMode() == 3 ? 0xC02F3054 : 0xFF28475D)
+            v.setBackground(shape(yes ? (layoutMode() == 3 ? 0xC02F3054 : 0xFF2B4A72)
                     : (layoutMode() == 3 ? 0xA827203B : PANEL), radius, 0));
             // Foreground sits above the banner and scrim; a background border is obscured by artwork.
             v.setForeground(yes && prefs.getBoolean("outline", true) ? focusHalo(radius) : null);
             v.setElevation(yes ? dp(14) : 0);
+            if (yes && motion()) Motion.sheen(v);
             if (motion()) v.animate().scaleX(yes ? 1.055f : 1f).scaleY(yes ? 1.055f : 1f)
                     .setDuration(yes ? speed() : speed() * 2 / 3).setInterpolator(yes ? new OvershootInterpolator(.6f) : new DecelerateInterpolator()).start();
             else { v.setScaleX(1); v.setScaleY(1); }
@@ -886,7 +985,8 @@ public class LauncherActivity extends Activity {
                         focusStatus.setText(displayName(app) + "  ·  OK to open  ·  Hold OK for app actions");
                     return; // The lead tile must always describe the app it actually launches.
                 }
-                heroTitle.setText(displayName(app));
+                if (motion()) Motion.type(heroTitle, displayName(app));
+                else heroTitle.setText(displayName(app));
                 heroDetail.setText("Press OK to open  ·  Hold OK for app actions");
                 requestArtwork(app, image -> {
                     if (focusedTile != v || !"home".equals(page)) return;
@@ -909,6 +1009,9 @@ public class LauncherActivity extends Activity {
         return result;
     }
     private void showAppActions(App app) {
+        parental.guard("Enter PIN for app actions", () -> appActions(app));
+    }
+    private void appActions(App app) {
         boolean favorite = java.util.Arrays.asList(prefs.getString("favorites", "").split(",")).contains(app.pkg);
         String[] choices = {"Open", favorite ? "Remove from Favorites" : "Add to Favorites",
                 "Rename shortcut", "Hide from Home and All Apps", "Android app info"};
@@ -955,6 +1058,24 @@ public class LauncherActivity extends Activity {
         if ("home".equals(page)) showHome(); else showDrawer(drawerQuery);
     }
     private void launch(App app) {
+        if (parental.isLocked(app.pkg)) parental.guard("Enter PIN to open " + displayName(app), () -> start(app));
+        else start(app);
+    }
+    private int face() { return Math.floorMod(prefs.getInt("face", 0), 3); }
+    private String boxStatus() {
+        android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
+        ((android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(memory);
+        long free = new android.os.StatFs(android.os.Environment.getDataDirectory().getPath()).getAvailableBytes();
+        return android.text.format.Formatter.formatShortFileSize(this, free) + " storage  ·  "
+                + android.text.format.Formatter.formatShortFileSize(this, memory.availMem) + " RAM free  ·  Android "
+                + android.os.Build.VERSION.RELEASE;
+    }
+    private void openParental() {
+        Map<String, String> names = new LinkedHashMap<>();
+        for (App app : apps.values()) names.put(app.pkg, displayName(app));
+        parental.menu(names);
+    }
+    private void start(App app) {
         try {
             Intent i = new Intent(Intent.ACTION_MAIN); i.setComponent(app.component);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(i);
@@ -1026,6 +1147,11 @@ public class LauncherActivity extends Activity {
         else showHome();
     }
     private void showSettings() {
+        boolean inside = "settings".equals(page) || "visibility".equals(page) || "category".equals(page);
+        if (inside) openSettings();
+        else parental.guard("Enter PIN for settings", this::openSettings);
+    }
+    private void openSettings() {
         int previousY = "settings".equals(page) && settingsScroll != null ? settingsScroll.getScrollY() : 0;
         String previousOption = null;
         View oldFocus = root.findFocus();
@@ -1034,6 +1160,7 @@ public class LauncherActivity extends Activity {
             previousOption = oldLabel.split("     ·     ", 2)[0];
         }
         if (!"home".equals(page) && !"settings".equals(page)) showHome();
+        final boolean firstOpen = settingsOverlay == null;
         if (settingsOverlay != null) root.removeView(settingsOverlay);
         page = "settings";
         settingsOverlay = new FrameLayout(this);
@@ -1043,7 +1170,33 @@ public class LauncherActivity extends Activity {
         View back = action("‹  HOME", this::closeSettings); body.addView(back);
         body.addView(text("Make it yours", 38, WHITE));
         body.addView(text("Ali Launcher  /  personal controls", 17, MUTED));
+        section(body, "ACCESSIBILITY");
+        body.addView(option("Larger text", prefs.getBoolean("largeText", false) ? "On" : "Off", () -> {
+            prefs.edit().putBoolean("largeText", !prefs.getBoolean("largeText", false)).apply(); recreate();
+        }));
+        body.addView(option("Speak selected item", prefs.getBoolean("speak", false) ? "On" : "Off", () -> {
+            prefs.edit().putBoolean("speak", !prefs.getBoolean("speak", false)).apply(); comfort.apply(); showSettings();
+        }));
+        body.addView(option("Night light", prefs.getBoolean("night", false) ? "On" : "Off", () -> {
+            prefs.edit().putBoolean("night", !prefs.getBoolean("night", false)).apply(); comfort.apply(); showSettings();
+        }));
+        body.addView(option("Idle clock screen", comfort.idleMinutes() == 0 ? "Off" : comfort.idleMinutes() + " min", () -> {
+            comfort.nextIdle(); showSettings();
+        }));
+        body.addView(option("System accessibility", "Captions, TalkBack", () -> {
+            try { startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
+            catch (Exception e) { Toast.makeText(this, "Not available on this box", Toast.LENGTH_LONG).show(); }
+        }));
         section(body, "APPEARANCE");
+        body.addView(option("Accent theme", THEME_NAMES[theme()], () -> {
+            prefs.edit().putInt("theme", (theme() + 1) % THEME_NAMES.length).apply(); recreate();
+        }));
+        body.addView(option("Font", new String[]{"Inter", "System", "Serif", "Mono"}[prefs.getInt("font", 0) % 4], () -> {
+            prefs.edit().putInt("font", (prefs.getInt("font", 0) + 1) % 4).apply(); recreate();
+        }));
+        body.addView(option("Categories as folders", prefs.getBoolean("folders", false) ? "On" : "Off", () -> {
+            prefs.edit().putBoolean("folders", !prefs.getBoolean("folders", false)).apply(); recreate();
+        }));
         body.addView(option("Motion", motion() ? "On" : "Off", () -> { prefs.edit().putBoolean("motion", !motion()).apply(); showSettings(); }));
         body.addView(option("Choose wallpaper", "Local picture", () -> {
             try {
@@ -1080,6 +1233,9 @@ public class LauncherActivity extends Activity {
         body.addView(option("Focus outline", prefs.getBoolean("outline", true) ? "On" : "Off", () -> {
             prefs.edit().putBoolean("outline", !prefs.getBoolean("outline", true)).apply(); showSettings();
         }));
+        body.addView(option("Clock face", new String[]{"Ring", "Analog", "Small top bar"}[face()], () -> {
+            prefs.edit().putInt("face", (face() + 1) % 3).apply(); recreate();
+        }));
         body.addView(option("Clock", prefs.getBoolean("clock", true) ? "Shown" : "Hidden", () -> {
             prefs.edit().putBoolean("clock", !prefs.getBoolean("clock", true)).apply(); showSettings();
         }));
@@ -1109,6 +1265,19 @@ public class LauncherActivity extends Activity {
         }
         section(body, "APP VISIBILITY");
         body.addView(option("Manage hidden apps", "Choose apps", this::showVisibility));
+        section(body, "SET-TOP BOX");
+        body.addView(option("Box status", boxStatus(), this::openSettings));
+        body.addView(option("Screen edge fit", new String[]{"Full", "Small margin", "Large margin"}[prefs.getInt("edge", 0) % 3], () -> {
+            prefs.edit().putInt("edge", (prefs.getInt("edge", 0) + 1) % 3).apply(); recreate();
+        }));
+        shortcut(body, "Display and HDMI", new Intent(Settings.ACTION_DISPLAY_SETTINGS));
+        shortcut(body, "Sound output", new Intent(Settings.ACTION_SOUND_SETTINGS));
+        shortcut(body, "Bluetooth remote and devices", new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
+        shortcut(body, "Storage", new Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS));
+        shortcut(body, "Date and time", new Intent(Settings.ACTION_DATE_SETTINGS));
+        shortcut(body, "Language", new Intent(Settings.ACTION_LOCALE_SETTINGS));
+        shortcut(body, "Keyboard", new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS));
+        shortcut(body, "About this box", new Intent(Settings.ACTION_DEVICE_INFO_SETTINGS));
         section(body, "ANDROID TV");
         shortcut(body, "TV Settings", new Intent().setComponent(new ComponentName("com.android.tv.settings", "com.android.tv.settings.MainSettings")));
         shortcut(body, "Wi-Fi", new Intent(Settings.ACTION_WIFI_SETTINGS));
@@ -1130,6 +1299,12 @@ public class LauncherActivity extends Activity {
         FrameLayout.LayoutParams panelLp = new FrameLayout.LayoutParams(width, -1, Gravity.END);
         settingsOverlay.addView(settingsScroll, panelLp);
         root.addView(settingsOverlay, new FrameLayout.LayoutParams(-1, -1));
+        if (firstOpen && motion()) {
+            settingsOverlay.setAlpha(0); settingsOverlay.animate().alpha(1).setDuration(220).start();
+            settingsScroll.setTranslationX(width);
+            settingsScroll.animate().translationX(0).setDuration(420)
+                    .setInterpolator(new DecelerateInterpolator(2.2f)).start();
+        }
         final String optionToRestore = previousOption;
         settingsScroll.post(() -> {
             settingsScroll.scrollTo(0, previousY);

@@ -35,7 +35,7 @@ if ($LASTEXITCODE) { throw 'aapt2 compile failed' }
 $manifestTmp = "$build\AndroidManifest.xml"
 (Get-Content -Raw "$root\app\src\main\AndroidManifest.xml") -replace '<manifest\s+xmlns:android', '<manifest package="com.ali.launcher" xmlns:android' |
   Set-Content -NoNewline -Encoding UTF8 $manifestTmp
-& "$bt\aapt2.exe" link -o "$build\app-unsigned.apk" -I $androidJar `
+& "$bt\aapt2.exe" link -o "$build\app-unsigned.apk" -I $androidJar -A "$root\app\src\main\assets" `
   --manifest $manifestTmp `
   --min-sdk-version 26 --target-sdk-version 34 --auto-add-overlay --java "$build\gen" "$build\res.zip"
 if ($LASTEXITCODE) { throw 'aapt2 link failed' }
