@@ -130,7 +130,7 @@ final class Motion {
     static void type(TextView t, CharSequence value) {
         String s = String.valueOf(value);
         Object token = new Object();
-        t.setTag(android.R.id.text1, token);
+        t.setTag(R.id.motion_token, token);
         if (!on()) { t.setText(s); return; }
         String old = t.getText().toString().replace("▍", "");
         int same = 0;
@@ -143,7 +143,7 @@ final class Motion {
             int n = start;
             String wrote = before;
             @Override public void run() {
-                if (t.getTag(android.R.id.text1) != token || !t.getText().toString().equals(wrote)) return;
+                if (t.getTag(R.id.motion_token) != token || !t.getText().toString().equals(wrote)) return;
                 if (n < s.length()) n += Character.charCount(s.codePointAt(n));
                 wrote = n < s.length() ? s.substring(0, n) + "▍" : s;
                 t.setText(wrote);
