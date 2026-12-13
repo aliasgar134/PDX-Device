@@ -142,10 +142,22 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/nowplaying":
                 return self._nowplaying()
             if path == "/screenshot":
-                rc, out = run_adb(["exec-out", "screencap", "-p"], timeout=20, binary=True)
-                if rc != 0 or not out:
+                # exec-out screencap returns empty on this STB's adbd, and adb
+                # pull contends with other adb clients (verified 2026-12-13).
+                # Screencap via shell to shared storage, then read the file
+                # directly (server and screencap run on the same box).
+                cap = "/sdcard/pdx/.cap.png"
+                rc, out = adb_shell(["screencap", "-p", cap], timeout=15)
+                data = b""
+                if rc == 0:
+                    try:
+                        with open(cap, "rb") as fh:
+                            data = fh.read()
+                    except OSError:
+                        data = b""
+                if not data:
                     return self._json(503, {"error": "screenshot failed", "detail": str(out[:200])})
-                return self._send(200, out, "image/png")
+                return self._send(200, data, "image/png")
             if path == "/apps":
                 return self._apps()
             if path == "/keyevent":
