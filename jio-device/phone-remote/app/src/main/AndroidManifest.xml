@@ -33,7 +33,7 @@
 
         <service
             android:name=".JarvisListenService"
-            android:exported="false"
+            android:exported="true"
             android:foregroundServiceType="microphone" />
     </application>
 </manifest>

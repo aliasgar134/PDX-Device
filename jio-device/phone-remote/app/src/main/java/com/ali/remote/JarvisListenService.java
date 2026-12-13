@@ -11,8 +11,6 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.database.Cursor;
-import android.media.AudioManager;
-import android.media.ToneGenerator;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -34,6 +32,10 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -44,7 +46,7 @@ import java.util.concurrent.Executors;
  * a microphone foreground service that loops the Android speech
  * recognizer and watches for the wake word "Jarvis".
  *  - "Jarvis <command>" in one utterance  -> executes immediately
- *  - "Jarvis" alone                        -> beep + next utterance is the command
+ *  - "Jarvis" alone                        -> vibration + next utterance is the command
  * Commands route exactly like the in-app Jarvis tab:
  * WhatsApp compose (wa.me / share), SmartTube play, or TV text input
  * through the box control server.
@@ -57,6 +59,8 @@ public class JarvisListenService extends Service {
 
     public static final String ACTION_STATE = "com.ali.remote.JARVIS_STATE";
     public static final String ACTION_STOP = "com.ali.remote.STOP_LISTEN";
+    /** Test/automation hook: route a text command without speech (adb). */
+    public static final String ACTION_TEST = "com.ali.remote.TEST_COMMAND";
     private static final String TAG = "JarvisListen";
     private static final int NOTIF_ID = 42;
     private static final String CHANNEL = "jarvis_listen";
@@ -90,6 +94,18 @@ public class JarvisListenService extends Service {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             stopSelf();
             return START_NOT_STICKY;
+        }
+        if (intent != null && ACTION_TEST.equals(intent.getAction())) {
+            if (!running) {
+                running = true;
+                startLoop();
+                broadcastState("listening", "Always listening — say “Jarvis …”");
+            }
+            String cmd = intent.getStringExtra("command");
+            if (cmd != null && !cmd.trim().isEmpty()) {
+                routeCommand(cmd.trim(), cmd.trim());
+            }
+            return START_STICKY;
         }
         if (!running) {
             running = true;
@@ -190,15 +206,11 @@ public class JarvisListenService extends Service {
     }
 
     private void wakeFeedback() {
+        // Vibration only — no tone. Mic-open/close chimes were disabled in
+        // Google Assistant accessibility settings on the phone as well.
         try {
             Vibrator v = (Vibrator) getSystemService(VIBRATOR_SERVICE);
             if (v != null) v.vibrate(VibrationEffect.createOneShot(60, VibrationEffect.DEFAULT_AMPLITUDE));
-        } catch (Exception ignored) {
-        }
-        try {
-            ToneGenerator tg = new ToneGenerator(AudioManager.STREAM_MUSIC, 70);
-            tg.startTone(ToneGenerator.TONE_PROP_BEEP, 140);
-            ui.postDelayed(tg::release, 300);
         } catch (Exception ignored) {
         }
     }
@@ -207,7 +219,7 @@ public class JarvisListenService extends Service {
 
     private String baseUrl() {
         SharedPreferences p = getSharedPreferences("ali_remote", MODE_PRIVATE);
-        return "http://" + p.getString("ip", "192.168.1.250") + ":" + p.getString("port", "8765");
+        return "http://" + p.getString("ip", "192.168.1.145") + ":" + p.getString("port", "8765");
     }
 
     private void httpGet(String path) {
@@ -275,13 +287,231 @@ public class JarvisListenService extends Service {
             }
             return;
         }
-        try {
-            httpGet("/text?q=" + URLEncoder.encode(command, "UTF-8"));
-        } catch (Exception e) {
-            broadcastState("result", "Encode failed");
+        String openTarget = matchOpenClose(low);
+        if (openTarget != null) {
+            final boolean closing = low.startsWith("close") || low.startsWith("stop")
+                    || low.startsWith("exit") || low.startsWith("quit");
+            final String target = openTarget;
+            bg.execute(() -> doOpenClose(target, closing, command));
             return;
         }
-        broadcastState("result", "Typed on TV: " + command);
+        // Local-AI intent fallback (LAN llama-server), then type on TV.
+        bg.execute(() -> {
+            if (!localLlmRoute(command, raw)) {
+                typeOnTv(command);
+            }
+        });
+    }
+
+    private String matchOpenClose(String low) {
+        String[] prefixes = {"open ", "launch ", "start ", "close ", "stop ", "exit ", "quit "};
+        for (String p : prefixes) {
+            if (low.startsWith(p)) {
+                String t = low.substring(p.length()).trim();
+                if (t.endsWith(" app")) t = t.substring(0, t.length() - 4).trim();
+                return t.isEmpty() ? null : t;
+            }
+        }
+        return null;
+    }
+
+    private void doOpenClose(String target, boolean closing, String rawCommand) {
+        String pkg = findPackage(target);
+        if (pkg.isEmpty()) {
+            broadcastState("result", "App not found on TV: " + target);
+            return;
+        }
+        if (closing) {
+            httpPostSync("/appaction", "action=forcestop&package=" + pkg);
+            broadcastState("result", "Closed on TV: " + target);
+        } else {
+            httpGet("/launch?package=" + pkg);
+            broadcastState("result", "Opening on TV: " + target);
+        }
+    }
+
+    private void typeOnTv(String command) {
+        try {
+            httpGet("/text?q=" + URLEncoder.encode(command, "UTF-8"));
+            broadcastState("result", "Typed on TV: " + command);
+        } catch (Exception e) {
+            broadcastState("result", "Encode failed");
+        }
+    }
+
+    private String findPackage(String query) {
+        try {
+            String body = httpGetSync("/apps");
+            JSONArray apps = new JSONObject(body).optJSONArray("apps");
+            if (apps == null) return "";
+            String q = query.toLowerCase(Locale.US).trim();
+            String containsLabel = "", containsPkg = "";
+            for (int i = 0; i < apps.length(); i++) {
+                JSONObject a = apps.optJSONObject(i);
+                if (a == null) continue;
+                String pkg = a.optString("package", "");
+                String label = a.optString("label", "");
+                if (label.equalsIgnoreCase(query.trim())) return pkg;
+                if (containsLabel.isEmpty() && label.toLowerCase(Locale.US).contains(q)) containsLabel = pkg;
+                if (containsPkg.isEmpty() && pkg.toLowerCase(Locale.US).contains(q.replace(" ", ""))) containsPkg = pkg;
+            }
+            return !containsLabel.isEmpty() ? containsLabel : containsPkg;
+        } catch (Exception e) {
+            Log.e(TAG, "findPackage failed", e);
+            return "";
+        }
+    }
+
+    private String httpRequestSync(String method, String path, String formBody, int readTimeoutMs) {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(baseUrl() + path).openConnection();
+            c.setConnectTimeout(5000);
+            c.setReadTimeout(readTimeoutMs);
+            if ("POST".equals(method)) {
+                c.setRequestMethod("POST");
+                c.setDoOutput(true);
+                c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+                try (OutputStream os = c.getOutputStream()) {
+                    os.write(formBody.getBytes(StandardCharsets.UTF_8));
+                }
+            }
+            InputStream in = new BufferedInputStream(c.getInputStream());
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            in.close();
+            return out.toString(StandardCharsets.UTF_8.name());
+        } catch (Exception e) {
+            Log.e(TAG, "httpRequestSync failed", e);
+            return "";
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    private String httpGetSync(String path) {
+        return httpRequestSync("GET", path, null, 15000);
+    }
+
+    private void httpPostSync(String path, String formBody) {
+        httpRequestSync("POST", path, formBody, 15000);
+    }
+
+    private java.util.List<String> aiHosts() {
+        SharedPreferences p = getSharedPreferences("ali_remote", MODE_PRIVATE);
+        String ip = p.getString("ip", "192.168.1.145");
+        String port = p.getString("aiport", "8080");
+        java.util.List<String> hosts = new ArrayList<>();
+        String[] candidates = {"http://" + ip + ":" + port,
+                "http://192.168.1.110:8080", "http://192.168.1.136:8080"};
+        for (String h : candidates) if (!hosts.contains(h)) hosts.add(h);
+        return hosts;
+    }
+
+    private boolean localLlmRoute(String command, String raw) {
+        String sys = "You convert a voice command for a TV assistant into JSON. "
+                + "Reply with ONLY one JSON object, no other text: "
+                + "{\"action\":\"open|close|type|whatsapp|play|chat\",\"target\":\"app or contact name\",\"text\":\"message or search text\",\"reply\":\"for chat action\"}. "
+                + "Examples: 'open YouTube' -> {\"action\":\"open\",\"target\":\"YouTube\"}; "
+                + "'close SmartTube' -> {\"action\":\"close\",\"target\":\"SmartTube\"}; "
+                + "'play lofi beats' -> {\"action\":\"play\",\"text\":\"lofi beats\"}; "
+                + "'whatsapp to Ali say hello' -> {\"action\":\"whatsapp\",\"target\":\"Ali\",\"text\":\"hello\"}; "
+                + "anything else -> {\"action\":\"type\",\"text\":\"<the command>\"}.";
+        for (String host : aiHosts()) {
+            try {
+                String reply = chatCompletion(host, sys, command);
+                if (reply == null || reply.isEmpty()) continue;
+                int s = reply.indexOf('{'), e = reply.lastIndexOf('}');
+                if (s < 0 || e <= s) continue;
+                JSONObject intent = new JSONObject(reply.substring(s, e + 1));
+                String action = intent.optString("action", "").toLowerCase(Locale.US);
+                Log.i(TAG, "local intent via " + host + ": " + intent);
+                dispatchIntent(action, intent.optString("target", ""), intent.optString("text", ""),
+                        intent.optString("reply", ""), command);
+                return true;
+            } catch (Exception ex) {
+                Log.e(TAG, "localLlmRoute via " + host + " failed", ex);
+            }
+        }
+        return false;
+    }
+
+    private String chatCompletion(String host, String sys, String user) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("model", "jarvis-local");
+        body.put("max_tokens", 80);
+        body.put("temperature", 0.1);
+        body.put("stream", false);
+        JSONArray msgs = new JSONArray();
+        msgs.put(new JSONObject().put("role", "system").put("content", sys));
+        msgs.put(new JSONObject().put("role", "user").put("content", user));
+        body.put("messages", msgs);
+        HttpURLConnection c = (HttpURLConnection) new URL(host + "/v1/chat/completions").openConnection();
+        c.setConnectTimeout(5000);
+        c.setReadTimeout(90000);
+        c.setRequestMethod("POST");
+        c.setDoOutput(true);
+        c.setRequestProperty("Content-Type", "application/json");
+        try (OutputStream os = c.getOutputStream()) {
+            os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+        }
+        int code = c.getResponseCode();
+        InputStream in = new BufferedInputStream(code >= 200 && code < 300 ? c.getInputStream() : c.getErrorStream());
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        if (in != null) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            in.close();
+        }
+        c.disconnect();
+        if (code < 200 || code >= 300) return null;
+        JSONObject resp = new JSONObject(out.toString(StandardCharsets.UTF_8.name()));
+        JSONArray choices = resp.optJSONArray("choices");
+        if (choices == null || choices.length() == 0) return null;
+        JSONObject message = choices.optJSONObject(0).optJSONObject("message");
+        return message == null ? null : message.optString("content", "");
+    }
+
+    private void dispatchIntent(String action, String target, String text, String reply, String command) {
+        if ("open".equals(action) && !target.isEmpty()) {
+            doOpenClose(target, false, command);
+            return;
+        }
+        if ("close".equals(action) && !target.isEmpty()) {
+            doOpenClose(target, true, command);
+            return;
+        }
+        if ("play".equals(action)) {
+            String q = !text.isEmpty() ? text : target;
+            httpGet("/launch?package=org.smarttube.stable");
+            broadcastState("result", "Playing on TV: " + q);
+            if (!q.isEmpty()) {
+                ui.postDelayed(() -> {
+                    try {
+                        httpGet("/text?q=" + URLEncoder.encode(q, "UTF-8"));
+                    } catch (Exception ignored) {
+                    }
+                }, 2500);
+            }
+            return;
+        }
+        if ("whatsapp".equals(action) && !target.isEmpty() && !text.isEmpty()) {
+            String number = "";
+            try {
+                number = lookupContactNumber(target);
+            } catch (Exception ignored) {
+            }
+            openWhatsApp(target, text, number);
+            return;
+        }
+        if ("chat".equals(action)) {
+            broadcastState("result", !reply.isEmpty() ? reply : (!text.isEmpty() ? text : "Local model: no reply"));
+            return;
+        }
+        typeOnTv(!text.isEmpty() ? text : command);
     }
 
     private void openWhatsApp(String name, String msg, String number) {

@@ -357,7 +357,7 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------------- http
 
     private String baseUrl() {
-        String ip = prefs.getString("ip", "192.168.1.250");
+        String ip = prefs.getString("ip", "192.168.1.145");
         String port = prefs.getString("port", "8765");
         return "http://" + ip + ":" + port;
     }
@@ -785,7 +785,7 @@ public class MainActivity extends Activity {
     private void wakeLan() {
         bg.execute(() -> {
             try {
-                String ip = prefs.getString("ip", "192.168.1.250");
+                String ip = prefs.getString("ip", "192.168.1.145");
                 String prefix = ip.contains(".") ? ip.substring(0, ip.lastIndexOf('.')) : "192.168.1";
                 byte[] mac = new byte[6];
                 mac[0] = (byte) 0xFF; mac[1] = (byte) 0xFF; mac[2] = (byte) 0xFF;
@@ -815,7 +815,7 @@ public class MainActivity extends Activity {
         page.addView(section("TV box server"));
         LinearLayout srv = card();
         ipField = new EditText(this);
-        ipField.setText(prefs.getString("ip", "192.168.1.250"));
+        ipField.setText(prefs.getString("ip", "192.168.1.145"));
         ipField.setHint("Box IP");
         ipField.setHintTextColor(C_SUB);
         ipField.setTextColor(C_TEXT);
@@ -1173,7 +1173,7 @@ public class MainActivity extends Activity {
 
         page.addView(section("About always-listening"));
         TextView note = new TextView(this);
-        note.setText("Hands-free: turn ON “Always listen” above (mic permission), keep Ali Remote installed, and just say “Jarvis …” — a beep/vibration confirms the wake word, then speak the command (or say it in the same breath). It uses Android speech recognition in a foreground service (persistent notification, Stop action in the notification). WhatsApp opens ready-to-send (Android blocks silent auto-send); TV text needs a focused field on the TV. Future aligned path: Wyoming wake/STT services (PerJarvis milestone-1) hosted server-side.");
+        note.setText("Hands-free: turn ON “Always listen” above (mic permission), keep Ali Remote installed, and just say “Jarvis …” — a short vibration confirms the wake word, then speak the command (or say it in the same breath). Commands like “open SmartTube”, “close DuckDuckGo” and “WhatsApp to Ali say hello” work, with the on-STB local AI model figuring out anything phrased freely. It uses Android speech recognition in a foreground service (persistent notification, Stop action in the notification). WhatsApp opens ready-to-send (Android blocks silent auto-send); TV text needs a focused field on the TV. Future aligned path: Wyoming wake/STT services (PerJarvis milestone-1) hosted server-side.");
         note.setTextColor(C_SUB);
         note.setTextSize(13);
         page.addView(note);
