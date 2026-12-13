@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#f3f5f8">
+  <title>AliOS · Private Library</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="AliOS private library home">
+        <span class="brand-mark" aria-hidden="true">A</span>
+        <span><strong>AliOS</strong><small>Private library</small></span>
+      </a>
+      <span class="privacy"><span class="privacy-dot" aria-hidden="true"></span> Private by design</span>
+    </header>
+
+    <section class="hero" aria-labelledby="page-title">
+      <p class="eyebrow">A quieter way to update</p>
+      <h1 id="page-title">Private AliOS <span>release catalog.</span></h1>
+      <p class="intro">Catalog and release dashboard only: it does not install APKs or control the TV. APK files move directly between your browser and private storage; TV control stays on the LAN.</p>
+    </section>
+
+    <div id="status" class="notice" role="status" aria-live="polite" hidden></div>
+
+    <section id="login-card" class="card login-card" aria-labelledby="login-title" hidden>
+      <div class="card-heading">
+        <div><p class="eyebrow">Owner access</p><h2 id="login-title">Sign in securely</h2></div>
+        <span class="card-icon" aria-hidden="true">↗</span>
+      </div>
+      <p class="muted">We’ll email a one-time sign-in link. Only the configured owner account can open this library.</p>
+      <form id="login-form" class="stack">
+        <label for="email">Owner email</label>
+        <input id="email" name="email" type="email" autocomplete="email" maxlength="254" required>
+        <button class="button primary" type="submit">Email me a sign-in link</button>
+      </form>
+      <p class="microcopy">No password is stored in this browser. The session ends when this tab closes.</p>
+    </section>
+
+    <section id="library" class="library" hidden aria-labelledby="library-title">
+      <div class="section-heading">
+        <div><p class="eyebrow">Owner library</p><h2 id="library-title">APK releases</h2></div>
+        <button id="signout" class="button quiet" type="button">Sign out</button>
+      </div>
+
+      <section id="upload-card" class="card upload-card" aria-labelledby="upload-title">
+        <div class="card-heading">
+          <div><p class="eyebrow">Direct to storage</p><h3 id="upload-title">Add a release</h3></div>
+          <span class="pill">Owner only</span>
+        </div>
+        <p class="muted">Your browser calculates SHA-256, then uploads directly to private Supabase Storage. The catalog stores that client-reported hash; it does not verify APK bytes or signatures. Independently verify both before publishing or installing. Vercel never receives the APK bytes.</p>
+        <form id="upload-form" class="upload-grid">
+          <div class="field"><label for="version-name">Version name</label><input id="version-name" name="version_name" value="0.9.0" maxlength="32" required></div>
+          <div class="field"><label for="version-code">Version code</label><input id="version-code" name="version_code" type="number" min="1" max="1000000" value="10" required></div>
+          <div class="field"><label for="min-api">Minimum Android API</label><input id="min-api" name="min_api" type="number" min="23" max="100" value="23" required></div>
+          <div class="field full"><label for="apk-file">Signed APK file</label><input id="apk-file" name="apk" type="file" accept=".apk,application/vnd.android.package-archive" required><span class="hint">Maximum 250 MiB. Do not upload the signing keystore.</span></div>
+          <div class="field full check-row"><input id="confirm-signed" type="checkbox" required><label for="confirm-signed">I attest this APK was signed with the existing AliOS update key (the site does not verify it).</label></div>
+          <div class="field full"><button id="upload-button" class="button primary" type="submit">Upload and publish</button></div>
+        </form>
+      </section>
+
+      <div id="release-list" class="release-list" aria-live="polite"></div>
+      <p class="microcopy library-note">Downloads use short-lived signed links. Verify the displayed SHA-256 before installing.</p>
+    </section>
+
+    <footer class="footer">
+      <span>AliOS 0.9.0 · versionCode 10</span>
+      <span>LAN control remains local to your TV.</span>
+    </footer>
+  </main>
+</body>
+</html>

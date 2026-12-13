@@ -1,0 +1,37 @@
+# Build output
+out/
+launcher/android/
+
+# Private signing material and local environment
+keystore/
+*.keystore
+*.jks
+.env
+.env.*
+!.env.example
+local.properties
+
+# Local web/Supabase tooling output
+web/node_modules/
+web/.next/
+web/.vercel/
+supabase/.temp/
+
+# Verification screenshots
+shots/
+
+# Machine-specific toolchain paths
+toolchain.local.ps1
+
+# Optional local tooling drops
+tools/adb.exe
+tools/sdk/
+tools/jdk*/
+
+# OS / editor noise
+*.bak
+*.bak-utf8
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini

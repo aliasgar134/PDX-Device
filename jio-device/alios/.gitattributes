@@ -1,0 +1,9 @@
+* text=auto
+*.java text
+*.xml text
+*.md text
+*.ps1 text
+*.png binary
+*.jpg binary
+*.apk binary
+*.keystore binary
