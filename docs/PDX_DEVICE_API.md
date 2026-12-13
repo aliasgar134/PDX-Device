@@ -155,14 +155,22 @@ dashboard code, run `register --code …`, then `heartbeat`/`sync-cloud`.
 4. Keep: shared-folder-only scope, persistent queue, dedupe keys, conflict
    preservation, honest local-only messages when `backend_url` is unset.
 
-## 7. Jio box notes
+## 7. Jio box notes (protocol B, adapted + verified 2026-12-13)
 
-`jio-device/agent/heartbeat.py` already uses the ratified headers; after
-registering the box (dashboard code → `register-device`), save
-`{device_id: <node uuid>, device_key, device_token, backend_url,
-publishable_key}` to `/sdcard/pdx_device.json`. Its flat payload is accepted
-by §4 (`battery` reports null — no Termux:API on the box). The box is an
-optional node; phones + cloud work with it off.
+`jio-device/agent/heartbeat.py` now speaks canonical **B**: `enroll
+--code <16-hex>` POSTs `/api/devices/enroll` (UUID `deviceKey`
+generated once + persisted), stores `{backend_url, device_id,
+device_key, device_token}` in `/sdcard/pdx_device.json` (mode 600,
+never in repo/chat); heartbeats POST the exact B body
+(`batteryPercent:null` — no Termux:API on the box — storage/memory
+bytes, `cpuArch`, `networkState` wifi/ethernet detected, `osVersion`,
+`agentVersion`) with Bearer token, ≥60s loop, 429 backoff. The box was
+already B-enrolled on the server side when this agent landed: verified
+live via SSH — first call `429` (rate window), then
+`HTTP 200 {"accepted":true,...}`; a `--loop 60` background process was
+left running (log `/sdcard/pdx/heartbeat.log`). LAN `:8000` file drop
+stays separate (B has no file transfer). The box is an optional node;
+phones + cloud work with it off.
 
 ## 8. Deployment checklist (operator, live `perjarvis` project)
 

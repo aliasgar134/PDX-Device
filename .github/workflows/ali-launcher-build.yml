@@ -1,0 +1,63 @@
+name: Ali Launcher manual APK build
+
+on:
+  push:
+    branches:
+      - 'arena/**'
+    paths:
+      - '.github/workflows/ali-launcher-build.yml'
+      - 'jio-device/ali-launcher/**'
+  pull_request:
+    paths:
+      - '.github/workflows/ali-launcher-build.yml'
+      - 'jio-device/ali-launcher/**'
+  workflow_dispatch:
+
+jobs:
+  manual-apk:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install SDK platform and build tools
+        shell: pwsh
+        run: |
+          $sdkRoot = if ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { $env:ANDROID_HOME }
+          if (-not $sdkRoot) { throw 'Windows runner does not expose an Android SDK root' }
+          $env:ANDROID_SDK_ROOT = $sdkRoot
+          "ANDROID_SDK_ROOT=$sdkRoot" >> $env:GITHUB_ENV
+          $manager = Join-Path $sdkRoot 'cmdline-tools\latest\bin\sdkmanager.bat'
+          if (Test-Path $manager) { & $manager --install 'platforms;android-34' 'build-tools;34.0.0' }
+          else { sdkmanager --install 'platforms;android-34' 'build-tools;34.0.0' }
+          if ($LASTEXITCODE -ne 0) { throw 'sdkmanager failed' }
+      - name: Build and verify signed APK without Gradle
+        shell: pwsh
+        working-directory: jio-device/ali-launcher
+        run: |
+          $buildOutput = @()
+          try {
+            & ./build-apk.ps1 -JdkRoot $env:JAVA_HOME -SdkRoot $env:ANDROID_SDK_ROOT *>&1 |
+              Tee-Object -Variable buildOutput
+          } catch {
+            foreach ($line in ($buildOutput | Select-Object -Last 30)) {
+              $safe = $line.ToString().Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A')
+              Write-Host "::error title=APK build output::$safe"
+            }
+            $safeError = $_.Exception.Message.Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A')
+            Write-Host "::error title=APK build failure::$safeError"
+            throw
+          }
+          if (-not (Test-Path ./AliLauncher-debug.apk)) { throw 'APK missing after build' }
+      - name: Upload test APK (CI debug key; not the TV install key)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ali-launcher-ci-debug-apk
+          path: jio-device/ali-launcher/AliLauncher-debug.apk
+          if-no-files-found: error
+          retention-days: 7

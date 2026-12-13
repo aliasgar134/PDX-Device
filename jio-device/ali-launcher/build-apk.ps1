@@ -9,7 +9,9 @@
 #>
 param(
   [string]$JdkRoot = $env:JAVA_HOME,
-  [string]$SdkRoot = $(if ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { "$env:USERPROFILE\Downloads\android-build\sdk" })
+  [string]$SdkRoot = $(if ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { "$env:USERPROFILE\Downloads\android-build\sdk" }),
+  # Optional owner-held debug keystore from the already-installed build.
+  [string]$KeystorePath = ''
 )
 # 'Continue': native tools write progress to stderr (fatal-looking under
 # 'Stop'); every step below checks $LASTEXITCODE explicitly instead.
@@ -25,6 +27,7 @@ foreach ($p in @("$bt\aapt2.exe","$bt\d8.bat","$bt\zipalign.exe","$bt\apksigner.
   if (-not (Test-Path $p)) { throw "Missing SDK piece: $p (install with sdkmanager: platforms;android-34 build-tools;34.0.0)" }
 }
 New-Item -ItemType Directory -Force -Path "$build\classes" | Out-Null
+New-Item -ItemType Directory -Force -Path "$build\gen" | Out-Null
 Write-Host '== aapt2 compile+link =='
 & "$bt\aapt2.exe" compile --dir "$root\app\src\main\res" -o "$build\res.zip"
 if ($LASTEXITCODE) { throw 'aapt2 compile failed' }
@@ -34,15 +37,28 @@ $manifestTmp = "$build\AndroidManifest.xml"
   Set-Content -NoNewline -Encoding UTF8 $manifestTmp
 & "$bt\aapt2.exe" link -o "$build\app-unsigned.apk" -I $androidJar `
   --manifest $manifestTmp `
-  --min-sdk-version 26 --target-sdk-version 34 --auto-add-overlay "$build\res.zip"
+  --min-sdk-version 26 --target-sdk-version 34 --auto-add-overlay --java "$build\gen" "$build\res.zip"
 if ($LASTEXITCODE) { throw 'aapt2 link failed' }
 Write-Host '== javac =='
-$sources = Get-ChildItem -Recurse "$root\app\src\main\java" -Filter *.java | ForEach-Object FullName
+$sources = @(
+  Get-ChildItem -Recurse "$root\app\src\main\java" -Filter *.java
+  Get-ChildItem -Recurse "$build\gen" -Filter *.java
+) | ForEach-Object FullName
 # javac writes notes/deprecation warnings to stderr; only exit code matters.
 $prevPref = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-& "$JdkRoot\bin\javac.exe" --release 11 -cp $androidJar -d "$build\classes" $sources
+$javacOutput = & "$JdkRoot\bin\javac.exe" --release 11 -encoding UTF-8 -cp $androidJar -d "$build\classes" $sources 2>&1
+$javacExit = $LASTEXITCODE
 $ErrorActionPreference = $prevPref
-if ($LASTEXITCODE) { throw 'javac failed' }
+$javacOutput | ForEach-Object { Write-Host $_ }
+if ($javacExit) {
+  if ($env:GITHUB_ACTIONS) {
+    $javacOutput | Select-Object -Last 24 | ForEach-Object {
+      $safe = $_.ToString().Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A')
+      Write-Host "::error title=Java compilation::$safe"
+    }
+  }
+  throw 'javac failed'
+}
 Write-Host '== d8 (dex) =='
 & "$JdkRoot\bin\jar.exe" --create --file "$build\classes.jar" -C "$build\classes" .
 if ($LASTEXITCODE) { throw 'jar failed' }
@@ -55,7 +71,8 @@ if ($LASTEXITCODE) { throw 'packaging classes.dex failed' }
 Write-Host '== zipalign + sign (local debug key) =='
 & "$bt\zipalign.exe" -f 4 "$build\app-packaged.apk" "$build\app-aligned.apk"
 if ($LASTEXITCODE) { throw 'zipalign failed' }
-$ks = "$build\debug.keystore"
+$ks = if ($KeystorePath) { (Resolve-Path -LiteralPath $KeystorePath -ErrorAction Stop).Path } else { "$build\debug.keystore" }
+if ($KeystorePath -and -not (Test-Path -LiteralPath $ks)) { throw 'Owner keystore not found; refusing to generate a different signer.' }
 if (-not (Test-Path $ks)) {
   & "$JdkRoot\bin\keytool.exe" -genkeypair -keystore $ks -alias androiddebugkey `
     -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 `
@@ -69,4 +86,5 @@ if ($LASTEXITCODE) { throw 'apksigner sign failed' }
 & "$bt\apksigner.bat" verify --verbose $outApk
 if ($LASTEXITCODE) { throw 'apksigner verify failed' }
 Write-Host "APK built: $outApk"
-Write-Host "Install (side-by-side, Projectivy stays default HOME): adb install -r `"$outApk`""
+Write-Host "Before install, check signing compatibility with the installed Ali APK. Install: adb install -r `"$outApk`""
+Write-Host "Installing does not guarantee HOME stays selected; verify the resolved HOME activity afterward."
