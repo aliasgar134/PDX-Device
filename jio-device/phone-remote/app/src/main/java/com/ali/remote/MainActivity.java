@@ -1503,6 +1503,8 @@ public class MainActivity extends Activity {
                 Intent wa = new Intent(Intent.ACTION_VIEW,
                         Uri.parse("https://wa.me/" + digits + "?text="
                                 + URLEncoder.encode(msg, "UTF-8")));
+                wa.setPackage("com.whatsapp");
+                wa.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(wa);
                 Motion.type(jarvisResult, "WhatsApp opened for " + name + " — tap Send there.");
             } else {

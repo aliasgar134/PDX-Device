@@ -78,3 +78,13 @@ Serial RNOSBLKGE076154. All statements below are measured, not assumed.
 ADB :5555 on the home LAN means any device already on the trusted LAN
 with an authorized key can control the box. Keep it on the home Wi-Fi
 (not guest), and keep relay/agent credentials per-device as in SECURITY.md.
+
+## TV Bro (browser) - installed 2026-12-13
+- Package: `com.phlox.tvwebbrowser.gecko` (bundled GeckoView build, so it does
+  not depend on the box's old system WebView).
+- Version: v3.2.0 (`armeabi-v7a` asset, matching `ro.product.cpu.abi`).
+- Source: official GitHub release `truefedex/tv-bro` only; no mirror APKs.
+- Ali launcher remains the resolved HOME activity (`cmd package
+  resolve-activity ... android.intent.category.HOME` -> `com.ali.launcher`).
+- Verified: launches to its home tiles; focused address field accepts text
+  from the Jarvis `type <words>` route.
