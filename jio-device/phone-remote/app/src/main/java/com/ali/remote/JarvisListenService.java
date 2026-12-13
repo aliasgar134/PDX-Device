@@ -23,6 +23,7 @@ import android.provider.ContactsContract;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
+import android.speech.tts.TextToSpeech;
 import android.util.Log;
 
 import java.io.BufferedInputStream;
@@ -68,6 +69,8 @@ public class JarvisListenService extends Service {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService bg = Executors.newSingleThreadExecutor();
     private SpeechRecognizer recognizer;
+    private TextToSpeech tts;
+    private boolean ttsReady = false;
     private boolean running = false;
     private boolean awaitingCommand = false;
     private boolean beepedForUtterance = false;
@@ -119,6 +122,10 @@ public class JarvisListenService extends Service {
     public void onDestroy() {
         running = false;
         stopRecognizer();
+        try {
+            if (tts != null) tts.shutdown();
+        } catch (Exception ignored) {
+        }
         bg.shutdownNow();
         super.onDestroy();
     }
@@ -239,8 +246,22 @@ public class JarvisListenService extends Service {
     }
 
     private void routeCommand(String command, String raw) {
-        String low = command.toLowerCase(Locale.US);
         broadcastState("heard", "“" + raw + "”");
+        // 1) Exact app-label open/close commands run deterministically
+        //    (instant, cannot be misrouted by the tiny model).
+        // 2) Everything else goes to the LAN llama-servers to think about.
+        // 3) Deterministic patterns are the last-resort fallback.
+        bg.execute(() -> {
+            if (tryExactAppCommand(command)) return;
+            if (trySynonymAppCommand(command)) return;
+            if (tryQuestionChat(command)) return;
+            if (localLlmRoute(command, raw)) return;
+            routeByPattern(command, raw);
+        });
+    }
+
+    private void routeByPattern(String command, String raw) {
+        String low = command.toLowerCase(Locale.US);
         if (low.startsWith("whatsapp")) {
             String rest = command.substring("whatsapp".length()).trim();
             String name = "", msg = "";
@@ -295,12 +316,64 @@ public class JarvisListenService extends Service {
             bg.execute(() -> doOpenClose(target, closing, command));
             return;
         }
-        // Local-AI intent fallback (LAN llama-server), then type on TV.
-        bg.execute(() -> {
-            if (!localLlmRoute(command, raw)) {
-                typeOnTv(command);
+        // No pattern matched and no local model answered: type it on the TV.
+        typeOnTv(command);
+    }
+
+    private boolean tryExactAppCommand(String command) {
+        String low = command.toLowerCase(Locale.US).trim();
+        boolean closing = low.startsWith("close ") || low.startsWith("stop ")
+                || low.startsWith("exit ") || low.startsWith("quit ");
+        String target = matchOpenClose(low);
+        if (target == null) return false;
+        try {
+            JSONArray apps = new JSONObject(httpGetSync("/apps")).optJSONArray("apps");
+            if (apps == null) return false;
+            for (int i = 0; i < apps.length(); i++) {
+                JSONObject a = apps.optJSONObject(i);
+                if (a == null) continue;
+                String label = a.optString("label", "");
+                if (label.equalsIgnoreCase(target)) {
+                    doOpenClose(label, closing, command);
+                    return true;
+                }
             }
-        });
+        } catch (Exception e) {
+            Log.e(TAG, "tryExactAppCommand failed", e);
+        }
+        return false;
+    }
+
+    private boolean trySynonymAppCommand(String command) {
+        String low = command.toLowerCase(Locale.US).trim();
+        boolean closing = low.startsWith("close ") || low.startsWith("stop ")
+                || low.startsWith("exit ") || low.startsWith("quit ");
+        boolean opening = low.contains("open") || low.contains("launch")
+                || low.contains("start") || low.contains("switch") || low.contains("turn on");
+        if (!closing && !opening) return false;
+        String[][] synonyms = {
+                {"browser", "Gecko", "DuckDuckGo", "TV Bro"},
+                {"youtube", "SmartTube", "YouTube"},
+        };
+        for (String[] row : synonyms) {
+            if (!low.contains(row[0])) continue;
+            try {
+                JSONArray apps = new JSONObject(httpGetSync("/apps")).optJSONArray("apps");
+                if (apps == null) continue;
+                for (int k = 1; k < row.length; k++) {
+                    for (int i = 0; i < apps.length(); i++) {
+                        JSONObject a = apps.optJSONObject(i);
+                        if (a != null && a.optString("label", "").equalsIgnoreCase(row[k])) {
+                            doOpenClose(row[k], closing, command);
+                            return true;
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "trySynonymAppCommand failed", e);
+            }
+        }
+        return false;
     }
 
     private String matchOpenClose(String low) {
@@ -404,29 +477,104 @@ public class JarvisListenService extends Service {
         String ip = p.getString("ip", "192.168.1.145");
         String port = p.getString("aiport", "8080");
         java.util.List<String> hosts = new ArrayList<>();
-        String[] candidates = {"http://" + ip + ":" + port,
-                "http://192.168.1.110:8080", "http://192.168.1.136:8080"};
+        // Fastest host first (measured 2026-12-13: Redmi ~3s, STB ~21s for the
+        // same short chat). The STB still hosts Jarvis/control; the phones do
+        // the heavy thinking as its servers.
+        String[] candidates = {"http://192.168.1.110:8080",
+                "http://" + ip + ":" + port, "http://192.168.1.136:8080"};
         for (String h : candidates) if (!hosts.contains(h)) hosts.add(h);
         return hosts;
     }
 
-    private boolean localLlmRoute(String command, String raw) {
-        String sys = "You convert a voice command for a TV assistant into JSON. "
-                + "Reply with ONLY one JSON object, no other text: "
-                + "{\"action\":\"open|close|type|whatsapp|play|chat\",\"target\":\"app or contact name\",\"text\":\"message or search text\",\"reply\":\"for chat action\"}. "
-                + "Examples: 'open YouTube' -> {\"action\":\"open\",\"target\":\"YouTube\"}; "
-                + "'close SmartTube' -> {\"action\":\"close\",\"target\":\"SmartTube\"}; "
-                + "'play lofi beats' -> {\"action\":\"play\",\"text\":\"lofi beats\"}; "
-                + "'whatsapp to Ali say hello' -> {\"action\":\"whatsapp\",\"target\":\"Ali\",\"text\":\"hello\"}; "
-                + "anything else -> {\"action\":\"type\",\"text\":\"<the command>\"}.";
+    private String tvAppsContext() {
+        try {
+            JSONArray apps = new JSONObject(httpGetSync("/apps")).optJSONArray("apps");
+            if (apps == null) return "(unknown)";
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < apps.length() && i < 16; i++) {
+                JSONObject a = apps.optJSONObject(i);
+                if (a == null) continue;
+                if (sb.length() > 0) sb.append(", ");
+                String label = a.optString("label", a.optString("package", ""));
+                String pkg = a.optString("package", "");
+                if (pkg.contains("phlox") || label.equals("Gecko")) label += " (TV web browser)";
+                if (pkg.contains("smarttube")) label += " (YouTube TV app)";
+                sb.append(label);
+            }
+            return sb.length() > 0 ? sb.toString() : "(unknown)";
+        } catch (Exception e) {
+            return "(unknown)";
+        }
+    }
+
+    private void speakReply(String text) {
+        try {
+            if (tts == null) {
+                tts = new TextToSpeech(this, status -> {
+                    if (status == TextToSpeech.SUCCESS) {
+                        ttsReady = true;
+                        tts.setLanguage(Locale.US);
+                    }
+                });
+                return; // initializing; the broadcast still shows the reply
+            }
+            if (ttsReady) {
+                tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis-chat");
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private boolean tryQuestionChat(String command) {
+        String low = command.toLowerCase(Locale.US).trim();
+        String[] starters = {"what ", "who ", "when ", "where ", "why ", "how ",
+                "can you ", "could you ", "tell me ", "do you know", "is it ", "are you "};
+        boolean question = low.endsWith("?");
+        if (!question) {
+            for (String p : starters) if (low.startsWith(p)) { question = true; break; }
+        }
+        if (!question) return false;
+        String now = new java.text.SimpleDateFormat("EEE d MMM yyyy, h:mm a", Locale.US)
+                .format(new java.util.Date());
+        String sys = "You are Jarvis, a helpful assistant on a home TV cluster. "
+                + "Answer concisely in at most two sentences. Now: " + now + ".";
         for (String host : aiHosts()) {
             try {
-                String reply = chatCompletion(host, sys, command);
+                String answer = chatCompletion(host, sys, command, 128, 0.3, false);
+                if (answer == null || answer.trim().isEmpty()) continue;
+                Log.i(TAG, "local chat via " + host + ": " + answer.trim());
+                broadcastState("result", answer.trim());
+                speakReply(answer.trim());
+                return true;
+            } catch (Exception ex) {
+                Log.e(TAG, "tryQuestionChat via " + host + " failed", ex);
+            }
+        }
+        return false;
+    }
+
+    private boolean localLlmRoute(String command, String raw) {
+        String now = new java.text.SimpleDateFormat("EEE d MMM yyyy, h:mm a", Locale.US)
+                .format(new java.util.Date());
+        String sys = "You are the brain of a TV voice assistant. Convert the command to one JSON action. "
+                + "Now: " + now + ". "
+                + "TV apps (exact names): " + tvAppsContext() + ". "
+                + "Actions: open/close (target=app name), play (text=search words), "
+                + "whatsapp (target=contact name, text=message), chat (reply=your answer), "
+                + "type (text=words to type on the TV).";
+        for (String host : aiHosts()) {
+            try {
+                String reply = chatCompletion(host, sys, command, 96, 0, true);
                 if (reply == null || reply.isEmpty()) continue;
                 int s = reply.indexOf('{'), e = reply.lastIndexOf('}');
                 if (s < 0 || e <= s) continue;
                 JSONObject intent = new JSONObject(reply.substring(s, e + 1));
                 String action = intent.optString("action", "").toLowerCase(Locale.US);
+                if (!isValidIntent(action, intent.optString("target", ""),
+                        intent.optString("text", ""), intent.optString("reply", ""))) {
+                    Log.e(TAG, "local intent via " + host + " invalid: " + intent);
+                    continue;
+                }
                 Log.i(TAG, "local intent via " + host + ": " + intent);
                 dispatchIntent(action, intent.optString("target", ""), intent.optString("text", ""),
                         intent.optString("reply", ""), command);
@@ -438,12 +586,47 @@ public class JarvisListenService extends Service {
         return false;
     }
 
-    private String chatCompletion(String host, String sys, String user) throws Exception {
+    private boolean isValidIntent(String action, String target, String text, String reply) {
+        switch (action) {
+            case "open":
+            case "close":
+                return !target.isEmpty();
+            case "play":
+                return !text.isEmpty() || !target.isEmpty();
+            case "whatsapp":
+                return !target.isEmpty() && !text.isEmpty();
+            case "chat":
+                return !reply.isEmpty() || !text.isEmpty();
+            case "type":
+                return !text.isEmpty();
+            default:
+                return false;
+        }
+    }
+
+    private String chatCompletion(String host, String sys, String user,
+                                    int maxTokens, double temperature, boolean useSchema) throws Exception {
         JSONObject body = new JSONObject();
         body.put("model", "jarvis-local");
-        body.put("max_tokens", 80);
-        body.put("temperature", 0.1);
+        body.put("max_tokens", maxTokens);
+        body.put("temperature", temperature);
         body.put("stream", false);
+        if (useSchema) {
+            // Grammar-constrained JSON: a 0.5B model cannot be trusted to obey a
+            // prose schema, but llama.cpp can force the enum shape mechanically.
+            JSONObject schemaProps = new JSONObject();
+            schemaProps.put("action", new JSONObject().put("type", "string")
+                    .put("enum", new JSONArray().put("open").put("close").put("type")
+                            .put("whatsapp").put("play").put("chat")));
+            schemaProps.put("target", new JSONObject().put("type", "string"));
+            schemaProps.put("text", new JSONObject().put("type", "string"));
+            schemaProps.put("reply", new JSONObject().put("type", "string"));
+            JSONObject schema = new JSONObject().put("type", "object").put("properties", schemaProps)
+                    .put("required", new JSONArray().put("action"));
+            body.put("response_format", new JSONObject().put("type", "json_schema")
+                    .put("json_schema", new JSONObject().put("name", "intent")
+                            .put("strict", true).put("schema", schema)));
+        }
         JSONArray msgs = new JSONArray();
         msgs.put(new JSONObject().put("role", "system").put("content", sys));
         msgs.put(new JSONObject().put("role", "user").put("content", user));
@@ -508,7 +691,9 @@ public class JarvisListenService extends Service {
             return;
         }
         if ("chat".equals(action)) {
-            broadcastState("result", !reply.isEmpty() ? reply : (!text.isEmpty() ? text : "Local model: no reply"));
+            String answer = !reply.isEmpty() ? reply : (!text.isEmpty() ? text : "Local model: no reply");
+            broadcastState("result", answer);
+            speakReply(answer);
             return;
         }
         typeOnTv(!text.isEmpty() ? text : command);
